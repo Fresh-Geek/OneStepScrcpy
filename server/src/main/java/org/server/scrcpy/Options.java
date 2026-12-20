@@ -14,6 +14,24 @@ public class Options {
     private String videoCodec = CODEC_H264;
     private String videoEncoder = DEFAULT_ENCODER;
     private int frameRate = 60;
+    // 被控手机上监听的端口（默认 7007，和旧版本一致）；每个"应用窗口"用各自不同的端口
+    private int devicePort = 7007;
+    // 为 true 时不镜像手机主屏幕，而是新建一块虚拟屏幕，把应用开在这块虚拟屏幕上
+    private boolean virtualDisplay = false;
+    // 虚拟屏幕模式下要启动的应用包名，空表示不启动
+    private String startApp = "";
+
+    public int getDevicePort() {
+        return devicePort;
+    }
+
+    public boolean isVirtualDisplay() {
+        return virtualDisplay;
+    }
+
+    public String getStartApp() {
+        return startApp;
+    }
 
     public String getIp() {
         return ip;
@@ -125,6 +143,18 @@ public class Options {
         if (args.length > 7) {
             options.setFrameRate(Integer.parseInt(args[7]));
         }
+        if (args.length > 8) {
+            int port = Integer.parseInt(args[8]);
+            if (port > 0 && port < 65536) {
+                options.devicePort = port;
+            }
+        }
+        if (args.length > 9) {
+            options.virtualDisplay = "vd".equals(args[9]);
+        }
+        if (args.length > 10 && !"-".equals(args[10])) {
+            options.startApp = args[10].trim();
+        }
         return options;
     }
 
@@ -137,7 +167,10 @@ public class Options {
                 String.valueOf(enableAudioForward),
                 videoCodec,
                 hasCustomEncoder() ? videoEncoder : DEFAULT_ENCODER,
-                Integer.toString(frameRate)
+                Integer.toString(frameRate),
+                Integer.toString(devicePort),
+                virtualDisplay ? "vd" : "-",
+                startApp.isEmpty() ? "-" : startApp
         };
     }
 }

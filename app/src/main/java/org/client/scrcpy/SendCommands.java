@@ -10,7 +10,9 @@ import org.client.scrcpy.utils.ThreadUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class SendCommands {
@@ -21,6 +23,19 @@ public class SendCommands {
         SUCCESS,
         RUNNING,
         ERROR
+    }
+
+    // 同一台手机上，启动 server 的过程（推送 jar、启动、等待 jar 被 server 删除）必须一个一个来，
+    // 否则两个窗口同时启动时，后一次推送会覆盖前一次还没加载完的 jar。
+    private static final Map<String, Object> DEVICE_LOCKS = new HashMap<>();
+
+    private static synchronized Object lockFor(String key) {
+        Object lock = DEVICE_LOCKS.get(key);
+        if (lock == null) {
+            lock = new Object();
+            DEVICE_LOCKS.put(key, lock);
+        }
+        return lock;
     }
 
     public SendCommands() {
@@ -42,6 +57,12 @@ public class SendCommands {
     }
 
     public CmdStatus SendAdbCommands(Context context, final String ip, int port, int forwardport, Options options) {
+        synchronized (lockFor(ip + ":" + port)) {
+            return sendAdbCommandsLocked(context, ip, port, forwardport, options);
+        }
+    }
+
+    private CmdStatus sendAdbCommandsLocked(Context context, final String ip, int port, int forwardport, Options options) {
         AtomicReference<CmdStatus> status = new AtomicReference<>(CmdStatus.RUNNING);
 
         List<String> cmdList = new ArrayList<>();
@@ -65,7 +86,7 @@ public class SendCommands {
                     AdbHelper.restartAdb();
                     AdbHelper.waitForRunning(5);
                 }
-                CmdStatus curStatus = startPortForward(context, ip, port, forwardport);
+                CmdStatus curStatus = startPortForward(context, ip, port, forwardport, options.getDevicePort());
                 status.set(curStatus);
                 if (curStatus == CmdStatus.SUCCESS) {
                     newAdbServerStart(commands);
@@ -109,7 +130,7 @@ public class SendCommands {
         return status.get();
     }
 
-    private CmdStatus startPortForward(Context context, String ip, int port, int serverport) {
+    private CmdStatus startPortForward(Context context, String ip, int port, int serverport, int devicePort) {
         Log.i("Scrcpy", "try connect to ip: " + ip);
         AdbHelper.adbCmd(App.mContext, "connect", ip + ":" + port);
         // 复制server端到可执行目录（内部存储，避免外部存储不可用时连接失败）
@@ -124,7 +145,7 @@ public class SendCommands {
         }
         // 开启本地端口 forward 转发
         Log.i("Scrcpy", "开启本地端口转发");
-        AdbHelper.adbCmd(App.mContext, "-s", ip + ":" + port, "forward", "tcp:" + serverport, "tcp:" + 7007);
+        AdbHelper.adbCmd(App.mContext, "-s", ip + ":" + port, "forward", "tcp:" + serverport, "tcp:" + devicePort);
         return CmdStatus.SUCCESS;
     }
 

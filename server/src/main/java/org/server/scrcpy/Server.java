@@ -17,7 +17,9 @@ public final class Server {
 
         ip = options.getIp();
         final Device device = new Device(options);
-        try (DroidConnection connection = DroidConnection.open(ip)) {
+        // 应用窗口（虚拟屏幕）模式：30 秒内没有客户端连上就退出
+        int acceptTimeout = options.isVirtualDisplay() ? 30_000 : 0;
+        try (DroidConnection connection = DroidConnection.open(ip, options.getDevicePort(), acceptTimeout)) {
             ScreenEncoder screenEncoder = new ScreenEncoder(options);
 
             // asynchronous

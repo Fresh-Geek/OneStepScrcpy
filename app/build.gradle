@@ -264,3 +264,9 @@ tasks.configureEach { task ->
 }
 
 
+
+// 每次构建前，先重新编译被控端 server 并复制到 assets。
+// 原来的 whenTaskAdded 写法在新版 Gradle 里不一定生效，手机上就会一直跑旧版 server。
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach {
+    dependsOn(':server:copyServer')
+}

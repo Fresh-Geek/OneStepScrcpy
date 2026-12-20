@@ -32,10 +32,14 @@ public final class DroidConnection implements Closeable {
     }
 
 
-    private static Socket listenAndAccept() throws IOException {
-        ServerSocket serverSocket = new ServerSocket(7007);
+    private static Socket listenAndAccept(int port, int acceptTimeoutMs) throws IOException {
+        ServerSocket serverSocket = new ServerSocket(port);
         Socket sock = null;
         try {
+            if (acceptTimeoutMs > 0) {
+                // 超时没人连上就退出，避免留下一个一直占着端口的残留进程
+                serverSocket.setSoTimeout(acceptTimeoutMs);
+            }
             sock = serverSocket.accept();
         } finally {
             serverSocket.close();
@@ -44,8 +48,12 @@ public final class DroidConnection implements Closeable {
     }
 
     public static DroidConnection open(String ip) throws IOException {
+        return open(ip, 7007, 0);
+    }
 
-        socket = listenAndAccept();
+    public static DroidConnection open(String ip, int port, int acceptTimeoutMs) throws IOException {
+
+        socket = listenAndAccept(port, acceptTimeoutMs);
         DroidConnection connection = null;
 //        if (socket.getInetAddress().toString().equals(ip)) {
 //            connection = new DroidConnection(socket);
