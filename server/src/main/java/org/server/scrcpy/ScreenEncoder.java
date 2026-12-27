@@ -233,6 +233,39 @@ public class ScreenEncoder implements Device.RotationListener {
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
     }
 
+    /**
+     * 依次尝试：硬件编码器+完整参数、硬件+基础参数、软件+完整参数、软件+基础参数。
+     */
+    private MediaCodec openConfiguredCodec(int errorCount, MediaFormat full) throws IOException {
+        MediaFormat basic = new MediaFormat();
+        basic.setString(MediaFormat.KEY_MIME, mimeType);
+        basic.setInteger(MediaFormat.KEY_WIDTH, full.getInteger(MediaFormat.KEY_WIDTH));
+        basic.setInteger(MediaFormat.KEY_HEIGHT, full.getInteger(MediaFormat.KEY_HEIGHT));
+        basic.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
+        basic.setInteger(MediaFormat.KEY_FRAME_RATE, frameRate);
+        basic.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameInterval);
+        basic.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        basic.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
+
+        RuntimeException last = null;
+        for (int attempt = errorCount; attempt <= Math.max(errorCount, 1); attempt++) {
+            for (MediaFormat format : new MediaFormat[]{full, basic}) {
+                MediaCodec codec = createCodec(attempt);
+                try {
+                    configure(codec, format);
+                    return codec;
+                } catch (IllegalArgumentException | IllegalStateException e) {
+                    Ln.e("configure failed: " + codec.getName()
+                            + (format == basic ? " (basic)" : " (full)") + " " + format, e);
+                    codec.release();
+                    last = e;
+                }
+            }
+        }
+        throw new IOException("Cannot configure any video encoder", last);
+    }
+
     private static void setSize(MediaFormat format, int width, int height) {
         format.setInteger(MediaFormat.KEY_WIDTH, width);
         format.setInteger(MediaFormat.KEY_HEIGHT, height);
@@ -322,12 +355,11 @@ public class ScreenEncoder implements Device.RotationListener {
         ScreenCapture capture = new ScreenCapture(device);
         try {
             do {
-                MediaCodec codec = createCodec(errorCount);
-//                IBinder display = createDisplay();
-//                Rect deviceRect = device.getScreenInfo().getDeviceSize().toRect();
                 Rect videoRect = device.getScreenInfo().getVideoSize().toRect();
                 setSize(format, videoRect.width(), videoRect.height());
-                configure(codec, format);
+                MediaCodec codec = openConfiguredCodec(errorCount, format);
+//                IBinder display = createDisplay();
+//                Rect deviceRect = device.getScreenInfo().getDeviceSize().toRect();
                 Surface surface = null;
 
                 // setDisplaySurface(display, surface, deviceRect, videoRect);

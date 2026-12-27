@@ -572,8 +572,10 @@ public class Session {
                                 if (latencyMs > 1500) {
                                     lastVideoOffset = System.currentTimeMillis() - (videoPacket.presentationTimeStamp / 1000);
                                 }
-                                videoDecoder.decodeSample(packet, videoPacket.headLength(), packet.length - videoPacket.headLength(),
-                                        0, videoPacket.flag.getFlag());
+                                if (!videoDecoder.decodeSample(packet, videoPacket.headLength(), packet.length - videoPacket.headLength(),
+                                        0, videoPacket.flag.getFlag())) {
+                                    waitKeyFrame = true;
+                                }
                             } else if (waitKeyFrame) {
                                 long now = System.currentTimeMillis();
                                 if (now - lastKeyframeRequest > 400) {
@@ -581,8 +583,10 @@ public class Session {
                                     requestNewKeyFrame();
                                 }
                             } else if (latencyMs <= 1500) {
-                                videoDecoder.decodeSample(packet, videoPacket.headLength(), packet.length - videoPacket.headLength(),
-                                        0, videoPacket.flag.getFlag());
+                                if (!videoDecoder.decodeSample(packet, videoPacket.headLength(), packet.length - videoPacket.headLength(),
+                                        0, videoPacket.flag.getFlag())) {
+                                    waitKeyFrame = true;
+                                }
                             } else {
                                 waitKeyFrame = true;
                                 lastKeyframeRequest = System.currentTimeMillis();

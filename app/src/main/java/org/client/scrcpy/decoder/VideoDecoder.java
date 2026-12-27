@@ -18,10 +18,10 @@ public class VideoDecoder {
     private Worker mWorker;
     private AtomicBoolean mIsConfigured = new AtomicBoolean(false);
 
-    public void decodeSample(byte[] data, int offset, int size, long presentationTimeUs, int flags) {
-        if (mWorker != null) {
-            mWorker.decodeSample(data, offset, size, presentationTimeUs, flags);
-        }
+    /** 返回 false 表示解码器没有空闲输入缓冲，本帧已丢弃 */
+    public boolean decodeSample(byte[] data, int offset, int size, long presentationTimeUs, int flags) {
+        Worker worker = mWorker;
+        return worker == null || worker.decodeSample(data, offset, size, presentationTimeUs, flags);
     }
 
     public void configure(Surface surface, int width, int height, ByteBuffer csd0, ByteBuffer csd1) {
@@ -112,9 +112,10 @@ public class VideoDecoder {
 
 
         @SuppressWarnings("deprecation")
-        public void decodeSample(byte[] data, int offset, int size, long presentationTimeUs, int flags) {
+        private boolean decodeSample(byte[] data, int offset, int size, long presentationTimeUs, int flags) {
             if (mIsConfigured.get() && mIsRunning.get()) {
-                int index = mCodec.dequeueInputBuffer(-1);
+                // 不能无限等待：调用方同时负责收画面和发送触摸事件
+                int index = mCodec.dequeueInputBuffer(100_000);
                 if (index >= 0) {
                     ByteBuffer buffer;
 
@@ -128,8 +129,12 @@ public class VideoDecoder {
                         buffer.put(data, offset, size);
                         mCodec.queueInputBuffer(index, 0, size, presentationTimeUs, flags);
                     }
+                } else {
+                    Log.w(TAG, "VideoDecoder has no input buffer, frame dropped");
+                    return false;
                 }
             }
+            return true;
         }
 
         @Override
