@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#1D2228"
+    android:background="@drawable/window_bg"
     android:orientation="vertical">
 
     <FrameLayout
@@ -11,7 +11,7 @@
         android:layout_width="match_parent"
         android:layout_height="80dp"
         android:layout_gravity="top"
-        android:background="#3C93F0">
+        android:background="@android:color/transparent">
 
         <TextView
             android:id="@+id/app_title"
@@ -25,7 +25,7 @@
             android:gravity="center_vertical"
             android:padding="20dp"
             android:text="Scrcpy For Android"
-            android:textColor="@color/white" />
+            android:textColor="#16253B" />
 
     </FrameLayout>
 
@@ -43,7 +43,7 @@
             android:layout_marginLeft="20dp"
             android:layout_marginTop="10dp"
             android:layout_marginRight="20dp"
-            android:background="#1D2228"
+            android:background="@drawable/window_bg"
 
             android:orientation="vertical"
             tools:context=".MainActivity">
@@ -54,7 +54,7 @@
                 android:layout_marginLeft="10dp"
                 android:layout_marginTop="5dp"
                 android:layout_marginRight="10dp"
-                android:background="@color/btn_color_nomal"
+                android:background="@drawable/btn_selector"
                 android:orientation="vertical"
                 android:paddingLeft="10dp"
                 android:paddingTop="5dp"
@@ -74,7 +74,7 @@
                         android:layout_weight="1"
                         android:text="@string/label_server_ip"
                         android:textAppearance="@android:style/TextAppearance"
-                        android:textColor="@color/white" />
+                        android:textColor="#16253B" />
 
                     <View
                         android:id="@+id/status_led"
@@ -115,7 +115,7 @@
                         android:minHeight="50dp"
                         android:paddingLeft="5dp"
                         android:paddingRight="5dp"
-                        android:textColor="@color/white"
+                        android:textColor="#16253B"
                         android:textColorHint="#A8AAB5"
                         tools:ignore="LabelFor,SpeakableTextPresentCheck" />
 
@@ -146,7 +146,7 @@
                 android:layout_marginLeft="10dp"
                 android:layout_marginTop="10dp"
                 android:layout_marginRight="10dp"
-                android:background="@color/btn_color_nomal"
+                android:background="@drawable/btn_selector"
                 android:orientation="vertical"
                 android:paddingLeft="10dp"
                 android:paddingTop="5dp"
@@ -157,7 +157,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/label_video_resolution"
                     android:textAppearance="@android:style/TextAppearance"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     android:textSize="16sp" />
 
                 <Spinner
@@ -168,7 +168,7 @@
                     android:layout_marginRight="20dp"
                     android:entries="@array/options_resolution_keys"
                     android:minHeight="48dp"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     tools:ignore="DuplicateSpeakableTextCheck" />
 
                 <TextView
@@ -178,7 +178,7 @@
                     android:layout_marginLeft="20dp"
                     android:layout_marginRight="20dp"
                     android:layout_marginBottom="4dp"
-                    android:textColor="#A8C8E8"
+                    android:textColor="#67788F"
                     android:textSize="13sp"
                     android:visibility="gone" />
 
@@ -190,7 +190,7 @@
                 android:layout_marginLeft="10dp"
                 android:layout_marginTop="10dp"
                 android:layout_marginRight="10dp"
-                android:background="@color/btn_color_nomal"
+                android:background="@drawable/btn_selector"
                 android:orientation="vertical"
                 android:paddingLeft="10dp"
                 android:paddingTop="5dp"
@@ -201,7 +201,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/label_video_bitrate"
                     android:textAppearance="@android:style/TextAppearance"
-                    android:textColor="@color/white" />
+                    android:textColor="#16253B" />
 
                 <Spinner
                     android:id="@+id/spinner_video_bitrate"
@@ -211,7 +211,7 @@
                     android:layout_marginRight="20dp"
                     android:entries="@array/options_bitrate_keys"
                     android:minHeight="48dp"
-                    android:textColor="@color/white" />
+                    android:textColor="#16253B" />
 
             </LinearLayout>
 
@@ -221,7 +221,7 @@
                 android:layout_marginLeft="10dp"
                 android:layout_marginTop="10dp"
                 android:layout_marginRight="10dp"
-                android:background="@color/btn_color_nomal"
+                android:background="@drawable/btn_selector"
                 android:orientation="vertical"
                 android:paddingLeft="10dp"
                 android:paddingTop="5dp"
@@ -232,7 +232,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/delay_control"
                     android:textAppearance="@android:style/TextAppearance"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     android:textSize="16sp" />
 
                 <Spinner
@@ -243,7 +243,7 @@
                     android:layout_marginRight="20dp"
                     android:entries="@array/options_delay_keys"
                     android:minHeight="48dp"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     tools:ignore="DuplicateSpeakableTextCheck" />
 
             </LinearLayout>
@@ -256,12 +256,12 @@
                 android:layout_marginLeft="10dp"
                 android:layout_marginTop="10dp"
                 android:layout_marginRight="10dp"
-                android:background="@color/btn_color_nomal"
+                android:background="@drawable/btn_selector"
                 android:gravity="center"
                 android:clickable="true"
                 android:focusable="true"
                 android:text="@string/more_settings"
-                android:textColor="@color/white"
+                android:textColor="#16253B"
                 android:textSize="15sp" />
 
             <!-- 包含 tre Switch + encoder -->
@@ -281,7 +281,7 @@
                     android:layout_marginLeft="10dp"
                     android:layout_marginTop="10dp"
                     android:layout_marginRight="10dp"
-                    android:background="@color/btn_color_nomal"
+                    android:background="@drawable/btn_selector"
                     android:orientation="vertical"
                     android:paddingLeft="10dp"
                     android:paddingTop="5dp"
@@ -293,7 +293,7 @@
                         android:layout_height="wrap_content"
                         android:text="@string/label_video_encoder"
                         android:textAppearance="@android:style/TextAppearance"
-                        android:textColor="@color/white"
+                        android:textColor="#16253B"
                         android:textSize="15sp" />
 
                     <EditText
@@ -309,7 +309,7 @@
                         android:minHeight="48dp"
                         android:paddingLeft="8dp"
                         android:paddingRight="8dp"
-                        android:textColor="@color/white"
+                        android:textColor="#16253B"
                         android:textColorHint="#A8AAB5"
                         android:textSize="13sp" />
                 </LinearLayout>
@@ -320,7 +320,7 @@
                     android:layout_marginLeft="10dp"
                     android:layout_marginTop="10dp"
                     android:layout_marginRight="10dp"
-                    android:background="@color/btn_color_nomal"
+                    android:background="@drawable/btn_selector"
                     android:orientation="vertical"
                     android:paddingLeft="10dp"
                     android:paddingTop="5dp"
@@ -331,7 +331,7 @@
                         android:layout_height="wrap_content"
                         android:text="@string/label_video_codec"
                         android:textAppearance="@android:style/TextAppearance"
-                        android:textColor="@color/white"
+                        android:textColor="#16253B"
                         android:textSize="16sp" />
 
                     <Spinner
@@ -342,7 +342,7 @@
                         android:layout_marginRight="20dp"
                         android:entries="@array/options_codec_keys"
                         android:minHeight="48dp"
-                        android:textColor="@color/white" />
+                        android:textColor="#16253B" />
 
                 </LinearLayout>
 
@@ -352,7 +352,7 @@
                     android:layout_marginLeft="10dp"
                     android:layout_marginTop="10dp"
                     android:layout_marginRight="10dp"
-                    android:background="@color/btn_color_nomal"
+                    android:background="@drawable/btn_selector"
                     android:orientation="vertical"
                     android:paddingLeft="10dp"
                     android:paddingTop="5dp"
@@ -363,7 +363,7 @@
                         android:layout_height="wrap_content"
                         android:text="@string/label_video_fps"
                         android:textAppearance="@android:style/TextAppearance"
-                        android:textColor="@color/white"
+                        android:textColor="#16253B"
                         android:textSize="16sp" />
 
                     <Spinner
@@ -374,7 +374,7 @@
                         android:layout_marginRight="20dp"
                         android:entries="@array/options_fps_keys"
                         android:minHeight="48dp"
-                        android:textColor="@color/white" />
+                        android:textColor="#16253B" />
 
                 </LinearLayout>
 
@@ -385,12 +385,12 @@
                     android:layout_marginLeft="10dp"
                     android:layout_marginTop="10dp"
                     android:layout_marginRight="10dp"
-                    android:background="@color/btn_color_nomal"
+                    android:background="@drawable/btn_selector"
                     android:gravity="center_vertical"
                     android:paddingLeft="10dp"
                     android:paddingRight="10dp"
                     android:text="@string/switch0"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     android:textSize="15sp" />
 
                 <Switch
@@ -400,12 +400,12 @@
                     android:layout_marginLeft="10dp"
                     android:layout_marginTop="10dp"
                     android:layout_marginRight="10dp"
-                    android:background="@color/btn_color_nomal"
+                    android:background="@drawable/btn_selector"
                     android:gravity="center_vertical"
                     android:paddingLeft="10dp"
                     android:paddingRight="10dp"
                     android:text="@string/switch1"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     android:textSize="15sp" />
 
                 <Switch
@@ -415,12 +415,12 @@
                     android:layout_marginLeft="10dp"
                     android:layout_marginTop="10dp"
                     android:layout_marginRight="10dp"
-                    android:background="@color/btn_color_nomal"
+                    android:background="@drawable/btn_selector"
                     android:gravity="center_vertical"
                     android:paddingLeft="10dp"
                     android:paddingRight="10dp"
                     android:text="@string/switch_audio"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     android:textSize="15sp" />
 
             </LinearLayout>
@@ -434,7 +434,7 @@
                 android:layout_marginRight="10dp"
                 android:background="@drawable/btn_selector"
                 android:text="@string/action_start"
-                android:textColor="@color/white"
+                android:textColor="#16253B"
                 android:textSize="16sp" />
 
             <LinearLayout
@@ -454,7 +454,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/btn_selector"
                     android:text="@string/action_adb_terminal"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     android:textSize="13sp" />
 
                 <Button
@@ -465,7 +465,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/btn_selector"
                     android:text="@string/action_adb_shell"
-                    android:textColor="@color/white"
+                    android:textColor="#16253B"
                     android:textSize="13sp" />
             </LinearLayout>
 
@@ -478,7 +478,7 @@
                 android:layout_marginRight="10dp"
                 android:background="@drawable/btn_selector"
                 android:text="@string/action_reboot"
-                android:textColor="@color/white"
+                android:textColor="#16253B"
                 android:textSize="15sp"
                 android:visibility="gone" />
 
@@ -491,7 +491,7 @@
                 android:layout_marginRight="10dp"
                 android:background="@drawable/btn_selector"
                 android:text="@string/action_power_off"
-                android:textColor="@color/white"
+                android:textColor="#16253B"
                 android:textSize="15sp"
                 android:visibility="gone" />
 
@@ -505,7 +505,7 @@
                 android:layout_marginBottom="20dp"
                 android:background="@drawable/btn_selector"
                 android:text="@string/action_share_log"
-                android:textColor="@color/white"
+                android:textColor="#16253B"
                 android:textSize="15sp"
                 android:visibility="gone" />
         </LinearLayout>

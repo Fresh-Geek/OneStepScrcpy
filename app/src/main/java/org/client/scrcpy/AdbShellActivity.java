@@ -72,7 +72,7 @@ public class AdbShellActivity extends Activity {
             if (granted && usbDevice != null) {
                 connectUsbShell(usbDevice);
             } else {
-                Toast.makeText(AdbShellActivity.this, R.string.usb_permission_denied, Toast.LENGTH_LONG).show();
+                Sonner.show(AdbShellActivity.this, R.string.usb_permission_denied);
                 finish();
             }
         }
@@ -119,7 +119,7 @@ public class AdbShellActivity extends Activity {
     private void startUsbShell() {
         if (!UsbShellCompat.isUsbAvailable()) {
             appendLine("USB support not available yet (merge main branch)", COLOR_OUTPUT);
-            Toast.makeText(this, "USB support not available yet (merge main branch)", Toast.LENGTH_LONG).show();
+            Sonner.show(this, "USB support not available yet (merge main branch)");
             finish();
             return;
         }
@@ -128,7 +128,7 @@ public class AdbShellActivity extends Activity {
                 UsbDevice usbDevice = UsbShellCompat.findAdbDevice(this);
                 if (usbDevice == null) {
                     runOnUiThread(() -> {
-                        Toast.makeText(AdbShellActivity.this, R.string.usb_no_device, Toast.LENGTH_LONG).show();
+                        Sonner.show(AdbShellActivity.this, R.string.usb_no_device);
                         finish();
                     });
                     return;
@@ -164,7 +164,7 @@ public class AdbShellActivity extends Activity {
                 @Override
                 public void onExited(String reason) {
                     runOnUiThread(() -> {
-                        Toast.makeText(AdbShellActivity.this, reason, Toast.LENGTH_LONG).show();
+                        Sonner.show(AdbShellActivity.this, reason);
                         finish();
                     });
                 }
@@ -212,7 +212,7 @@ public class AdbShellActivity extends Activity {
             } catch (IOException e) {
                 Log.e("Scrcpy", "network shell failed", e);
                 runOnUiThread(() -> {
-                    Toast.makeText(AdbShellActivity.this, "shell failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    Sonner.show(AdbShellActivity.this, "shell failed: " + e.getMessage());
                     finish();
                 });
             }

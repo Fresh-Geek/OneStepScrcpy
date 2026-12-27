@@ -551,9 +551,9 @@ public class MultiActivity extends Activity {
             density = context.getResources().getDisplayMetrics().density;
             fill.setColor(COLOR_EMPTY);
             dash.setStyle(Paint.Style.STROKE);
-            dash.setColor(0xFF9DB6DA);
+            dash.setColor(0xFFAFC4E4);
             dash.setStrokeWidth(density * 1.5f);
-            dash.setPathEffect(new DashPathEffect(new float[]{density * 6f, density * 5f}, 0f));
+            dash.setPathEffect(new DashPathEffect(new float[]{density * 4f, density * 4f}, 0f));
             plus.setStyle(Paint.Style.STROKE);
             plus.setColor(0xFF8EA2BE);
             plus.setStrokeCap(Paint.Cap.ROUND);
@@ -1584,7 +1584,7 @@ public class MultiActivity extends Activity {
     }
 
     private void toast(String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        Sonner.show(this, msg);
     }
 
     // ------------------------------------------------------------ 焦点和布局

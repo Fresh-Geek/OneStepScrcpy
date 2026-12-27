@@ -127,8 +127,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                 startUsbConnect(device);
             } else {
                 Progress.closeDialog();
-                Toast.makeText(MainActivity.this, R.string.usb_permission_denied,
-                        Toast.LENGTH_SHORT).show();
+                Sonner.show(MainActivity.this, R.string.usb_permission_denied);
             }
         }
     };
@@ -169,7 +168,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                             if (serviceBound) {
                                 showMainView();
                             }
-                            Toast.makeText(context, "Connection Timed out 2", Toast.LENGTH_SHORT).show();
+                            Sonner.show(context, "Connection Timed out 2");
                         } else {
                             first_time = false;
                             applyClientOrientationFromRemote();
@@ -515,7 +514,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
     private void shareSessionLog() {
         java.io.File logFile = SessionLog.getFile();
         if (logFile == null || !logFile.exists() || logFile.length() == 0) {
-            Toast.makeText(this, R.string.share_log_empty, Toast.LENGTH_SHORT).show();
+            Sonner.show(this, R.string.share_log_empty);
             return;
         }
         String subject = getString(R.string.share_log_subject, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE);
@@ -532,7 +531,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
             startActivity(Intent.createChooser(send, getString(R.string.action_share_log)));
         } catch (Exception e) {
             SessionLog.e("Share log failed", e);
-            Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
+            Sonner.show(this, e.getMessage());
         }
     }
 
@@ -601,7 +600,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                 // aSwitch1.setVisibility(View.GONE);
             } else {
                 aSwitch1.setClickable(true);
-                aSwitch1.setTextColor(Color.WHITE);
+                aSwitch1.setTextColor(0xFF16253B);
                 // aSwitch1.setVisibility(View.VISIBLE);
             }
         });
@@ -1207,7 +1206,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
         if (timestamp == 0) {
             if (serviceBound) {
                 timestamp = SystemClock.uptimeMillis();
-                Toast.makeText(context, "Press again to exit", Toast.LENGTH_SHORT).show();
+                Sonner.show(context, "Press again to exit");
             } else {
                 finish();
             }
@@ -1252,7 +1251,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
     private void confirmRebootRemoteDevice() {
         getAttributes();
         if (TextUtils.isEmpty(serverAdr)) {
-            Toast.makeText(context, "Server Address Empty", Toast.LENGTH_SHORT).show();
+            Sonner.show(context, "Server Address Empty");
             return;
         }
         String[] serverInfo = Util.getServerHostAndPort(serverAdr);
@@ -1276,7 +1275,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                 if (MainActivity.this.isFinishing()) {
                     return;
                 }
-                Toast.makeText(context, getString(R.string.reboot_sent, device), Toast.LENGTH_SHORT).show();
+                Sonner.show(context, getString(R.string.reboot_sent, device));
                 startStatusMonitor();
             });
         });
@@ -1285,7 +1284,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
     private void confirmPowerOffRemoteDevice() {
         getAttributes();
         if (TextUtils.isEmpty(serverAdr)) {
-            Toast.makeText(context, "Server Address Empty", Toast.LENGTH_SHORT).show();
+            Sonner.show(context, "Server Address Empty");
             return;
         }
         String[] serverInfo = Util.getServerHostAndPort(serverAdr);
@@ -1309,7 +1308,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                 if (MainActivity.this.isFinishing()) {
                     return;
                 }
-                Toast.makeText(context, getString(R.string.power_off_sent, device), Toast.LENGTH_SHORT).show();
+                Sonner.show(context, getString(R.string.power_off_sent, device));
                 startStatusMonitor();
             });
         });
@@ -1359,14 +1358,14 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                 } else {
                     ThreadUtils.post(() -> {
                         Progress.closeDialog();
-                        Toast.makeText(context, "Network OR ADB connection failed", Toast.LENGTH_SHORT).show();
+                        Sonner.show(context, "Network OR ADB connection failed");
                         startStatusMonitor();
                         connectExitExt();
                     });
                 }
             });
         } else {
-            Toast.makeText(context, "Server Address Empty", Toast.LENGTH_SHORT).show();
+            Sonner.show(context, "Server Address Empty");
             startStatusMonitor();
             connectExitExt();
         }
@@ -1533,11 +1532,11 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
         }
         UsbDevice device = UsbAdb.findAdbDevice(usbManager);
         if (device == null) {
-            Toast.makeText(context, R.string.usb_no_device, Toast.LENGTH_LONG).show();
+            Sonner.show(context, R.string.usb_no_device);
             return;
         }
         if (AdbConnection.findAdbInterface(device) == null) {
-            Toast.makeText(context, R.string.usb_no_adb_interface, Toast.LENGTH_LONG).show();
+            Sonner.show(context, R.string.usb_no_adb_interface);
             return;
         }
         if (usbManager.hasPermission(device)) {
@@ -1600,9 +1599,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                 }
                 ThreadUtils.post(() -> {
                     Progress.closeDialog();
-                    Toast.makeText(context,
-                            getString(R.string.usb_connect_failed) + " " + message,
-                            Toast.LENGTH_LONG).show();
+                    Sonner.show(context, getString(R.string.usb_connect_failed) + " " + message);
                     connectExitExt();
                 });
             }
@@ -1615,7 +1612,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
     protected void connectSuccessExt() {
         Dialog.closeDialogs();
         if (autoResolutionEnabled && resolutionLimitSource != null) {
-            Toast.makeText(context, formatActiveStreamResolutionMessage(), Toast.LENGTH_LONG).show();
+            Sonner.show(context, formatActiveStreamResolutionMessage());
         }
     }
 
