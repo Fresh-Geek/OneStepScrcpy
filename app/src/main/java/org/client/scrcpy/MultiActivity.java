@@ -1757,10 +1757,12 @@ public class MultiActivity extends Activity {
         // ---- 布局 A：窗口严格按手机竖屏比例排，整块左右居中（K40S、S26U 这类又高又窄的屏幕）
         int padFA = dp(2);
         int padTA = dp(1);
-        int gapA = dp(3);
+        int gapA = 0; // 两个窗口只靠各自的边框内边距分开
         float fA = rw > rh ? 0.62f : 1f;
-        int minTopA = dp(Math.round(TOP_CARD_MIN_DP * fA)) + dp(Math.round(TOP_BAR_MIN_DP * fA))
-                + dp(Math.round(TOP_APPS_MIN_DP * fA)) + overhead;
+        int cardMinA = Math.max(dp(Math.round(52 * fA)), Math.round(rh * 0.067f * fA));
+        int barMinA = Math.max(dp(Math.round(48 * fA)), Math.round(rh * 0.063f * fA));
+        int appsMinA = Math.max(dp(Math.round(56 * fA)), Math.round(rh * 0.072f * fA));
+        int minTopA = cardMinA + barMinA + appsMinA + overhead;
         double aCoef = CELL_ASPECT + CELL_ASPECT / 3.0;
         double bCoef = -CELL_ASPECT * (handleH + 2 * padFA) + 2 * padFA + gapA
                 - CELL_ASPECT * 2 * padTA + 2 * padTA;
@@ -1785,9 +1787,9 @@ public class MultiActivity extends Activity {
         int mx;
         int tx;
         if (ratioLayout) {
-            cardMin = dp(Math.round(TOP_CARD_MIN_DP * fA));
-            barMin = dp(Math.round(TOP_BAR_MIN_DP * fA));
-            appsMin = dp(Math.round(TOP_APPS_MIN_DP * fA));
+            cardMin = cardMinA;
+            barMin = barMinA;
+            appsMin = appsMinA;
             minTop = minTopA;
             hc = hcA;
             top = Math.max(minTop, rh - hc);
@@ -1837,6 +1839,15 @@ public class MultiActivity extends Activity {
         int cardH = cardMin + Math.round(extra * 0.25f);
         int barH = barMin + Math.round(extra * 0.40f);
         int appsH = rowsTotal - cardH - barH;
+        int left = dp(9);
+        int right = dp(9);
+        if (ratioLayout) {
+            left = Math.max(0, (rw - (mainCellW + gapA + colW)) / 2);
+            right = Math.max(0, rw - (mainCellW + gapA + colW) - left);
+        }
+        if (topPanel.getPaddingLeft() != left || topPanel.getPaddingRight() != right) {
+            topPanel.setPadding(left, topPanel.getPaddingTop(), right, topPanel.getPaddingBottom());
+        }
         setHeight(topPanel, top);
         setHeight(infoCard, cardH);
         setHeight(toolBar, barH);
