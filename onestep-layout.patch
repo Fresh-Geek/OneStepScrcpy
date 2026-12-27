@@ -1,0 +1,69 @@
+diff --git a/app/src/main/java/org/client/scrcpy/MultiActivity.java b/app/src/main/java/org/client/scrcpy/MultiActivity.java
+index e6eae0b..6d9ca14 100644
+--- a/app/src/main/java/org/client/scrcpy/MultiActivity.java
++++ b/app/src/main/java/org/client/scrcpy/MultiActivity.java
+@@ -148,6 +148,8 @@ public class MultiActivity extends Activity {
+     // 拖动大窗口超过舞台宽度的这个比例，松手后就换边
+     private static final float DRAG_SWAP_RATIO = 0.2f;
+     private static final int HANDLE_HEIGHT_DP = 20;
++    /** 竖屏时上半部分占可用高度的比例，所有手机一致；调小则下半部分更大。 */
++    private static final float TOP_RATIO = 0.20f;
+     // 上半部分三行（信息卡片 / 工具栏 / 常用应用）的最小高度，单位 dp。
+     // 屏幕上剩下的高度会按比例再加给这三行。想让上半部分更高就调大，想让窗口更大就调小。
+     private static final int TOP_CARD_MIN_DP = 74;
+@@ -896,7 +898,7 @@ public class MultiActivity extends Activity {
+         infoFront = new LinearLayout(this);
+         infoFront.setOrientation(LinearLayout.VERTICAL);
+         infoFront.setGravity(Gravity.CENTER_VERTICAL);
+-        infoFront.setPadding(dp(14), dp(7), dp(14), dp(7));
++        infoFront.setPadding(dp(14), dp(3), dp(14), dp(3));
+         topTitle = new TextView(this);
+         topTitle.setTextColor(COLOR_INK);
+         topTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+@@ -926,7 +928,7 @@ public class MultiActivity extends Activity {
+         statsRow = buildStatsRow();
+         LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
+                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+-        statsLp.topMargin = dp(5);
++        statsLp.topMargin = dp(2);
+         infoFront.addView(statsRow, statsLp);
+         card.addView(infoFront, new FrameLayout.LayoutParams(
+                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+@@ -1771,7 +1773,8 @@ public class MultiActivity extends Activity {
+         int groupWA = mainWA + gapA + colWA;
+         float sideMargin = (rw - groupWA) / 2f / rw;
+         // 横屏、或这样排下来两边空得太多（屏幕偏矮，比如小米 8 SE）：改用布局 B
+-        boolean ratioLayout = rw <= rh && sideMargin <= RATIO_LAYOUT_MAX_SIDE_MARGIN;
++        boolean portrait = rw <= rh;
++        boolean ratioLayout = false;
+ 
+         int cardMin;
+         int barMin;
+@@ -1811,8 +1814,13 @@ public class MultiActivity extends Activity {
+             int margin = dp(8); // 和上半部分卡片的左右边距一致
+             int gap = dp(4);
+             // 上半部分占屏幕高度的约 28%（不少于最小高度），舞台占剩下的全部高度，底部不留白
+-            top = Math.max(minTop, Math.round(rh * 0.28f));
+-            top = Math.min(top, Math.max(minTop, rh - dp(200)));
++            if (portrait) {
++                top = Math.round(rh * TOP_RATIO);
++                minTop = top;
++            } else {
++                top = Math.max(minTop, Math.round(rh * 0.28f));
++                top = Math.min(top, Math.max(minTop, rh - dp(200)));
++            }
+             hc = Math.max(dp(180), ((rh - top) / 3) * 3); // 3 个小窗口正好均分
+             top = Math.max(minTop, rh - hc);
+             // 小窗口列的宽度让每个小格子的宽高比接近手机竖屏，剩下的宽度全部给主窗口
+@@ -1836,6 +1844,11 @@ public class MultiActivity extends Activity {
+         int cardH = cardMin + Math.round(extra * 0.25f);
+         int barH = barMin + Math.round(extra * 0.40f);
+         int appsH = rowsTotal - cardH - barH;
++        if (portrait) {
++            cardH = Math.round(rowsTotal * 0.36f);
++            barH = Math.round(rowsTotal * 0.31f);
++            appsH = rowsTotal - cardH - barH;
++        }
+         setHeight(topPanel, top);
+         setHeight(infoCard, cardH);
+         setHeight(toolBar, barH);

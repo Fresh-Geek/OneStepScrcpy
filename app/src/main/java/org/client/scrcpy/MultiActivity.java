@@ -157,15 +157,15 @@ public class MultiActivity extends Activity {
     private static final long INFO_REFRESH_MS = 30_000;
 
     // Smartisan-inspired warm material palette: ivory, graphite, stone and signature red.
-    private static final int COLOR_BG = 0xFFDCEBFF;
+    private static final int COLOR_BG = 0xFFF4F4F5;
     private static final int COLOR_CARD = 0xFFFFFFFF;
-    private static final int COLOR_BUTTON = 0xFFF1F6FF;
-    private static final int COLOR_FOCUS = 0xFF2F7BF6;
+    private static final int COLOR_BUTTON = 0xFFF4F4F5;
+    private static final int COLOR_FOCUS = 0xFF18181B;
     private static final int COLOR_THUMB = 0xFFFFFFFF;
     private static final int COLOR_EMPTY = 0x99FFFFFF;
-    private static final int COLOR_INK = 0xFF16253B;
-    private static final int COLOR_MUTED = 0xFF67788F;
-    private static final int COLOR_LINE = 0xFFD3E0F3;
+    private static final int COLOR_INK = 0xFF18181B;
+    private static final int COLOR_MUTED = 0xFF71717A;
+    private static final int COLOR_LINE = 0xFFE4E4E7;
 
     private static final String PREFS = "multi_prefs";
     // 屏幕又高又窄、比例接近手机时，用"窗口严格按手机比例排"的布局；
@@ -477,7 +477,7 @@ public class MultiActivity extends Activity {
             float w = getWidth();
             float h = getHeight();
             float stroke = Math.max(1.6f, density * 1.7f);
-            int line = 0xFF3C4B63;
+            int line = 0xFF3F3F46;
             paint.setStrokeWidth(stroke);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStyle(Paint.Style.STROKE);
@@ -551,11 +551,11 @@ public class MultiActivity extends Activity {
             density = context.getResources().getDisplayMetrics().density;
             fill.setColor(COLOR_EMPTY);
             dash.setStyle(Paint.Style.STROKE);
-            dash.setColor(0xFFAFC4E4);
+            dash.setColor(0xFFD4D4D8);
             dash.setStrokeWidth(density * 1.5f);
             dash.setPathEffect(new DashPathEffect(new float[]{density * 4f, density * 4f}, 0f));
             plus.setStyle(Paint.Style.STROKE);
-            plus.setColor(0xFF8EA2BE);
+            plus.setColor(0xFFA1A1AA);
             plus.setStrokeCap(Paint.Cap.ROUND);
             plus.setStrokeWidth(density * 2.6f);
         }
@@ -816,7 +816,7 @@ public class MultiActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         // 整体背景：浅蓝渐变，卡片是半透明的白色玻璃质感
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFEEF5FF, 0xFFDCEAFE, 0xFFC9DEFB}));
+                new int[]{0xFFFAFAFA, 0xFFF4F4F5, 0xFFF4F4F5}));
         root.setPadding(dp(3), dp(2), dp(3), dp(2));
         // 自己处理系统栏留白：手势导航时底部只有一条很细的横条，让窗口往下多伸一点，不浪费这块空间
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -889,9 +889,10 @@ public class MultiActivity extends Activity {
         // 1. 主手机摘要栏。点击这里会翻转整个顶部三行，而不是只翻转这一张卡片。
         FrameLayout card = new FrameLayout(this);
         infoCard = card;
-        card.setBackground(glassBg(22));
+        card.setBackground(glassBg(16));
+        card.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         card.setClipToOutline(true);
-        card.setElevation(dp(3));
+        card.setElevation(dp(1));
         infoFront = new LinearLayout(this);
         infoFront.setOrientation(LinearLayout.VERTICAL);
         infoFront.setGravity(Gravity.CENTER_VERTICAL);
@@ -941,8 +942,9 @@ public class MultiActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(3), dp(4), dp(3));
-        bar.setBackground(glassBg(22));
-        bar.setElevation(dp(3));
+        bar.setBackground(glassBg(16));
+        bar.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        bar.setElevation(dp(1));
         HorizontalScrollView keyScroll = new HorizontalScrollView(this);
         toolScroll = keyScroll;
         keyScroll.setHorizontalScrollBarEnabled(false);
@@ -987,9 +989,10 @@ public class MultiActivity extends Activity {
         scroll.addView(appRow, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT));
         appRow.setPadding(dp(8), 0, dp(8), 0);
-        scroll.setBackground(glassBg(22));
+        scroll.setBackground(glassBg(16));
+        scroll.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         scroll.setClipToOutline(true);
-        scroll.setElevation(dp(3));
+        scroll.setElevation(dp(1));
         front.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(84)));
 
@@ -998,8 +1001,9 @@ public class MultiActivity extends Activity {
         infoBack.setOrientation(LinearLayout.VERTICAL);
         infoBack.setGravity(Gravity.TOP);
         infoBack.setPadding(dp(10), dp(8), dp(10), dp(7));
-        infoBack.setBackground(glassBg(22));
-        infoBack.setElevation(dp(3));
+        infoBack.setBackground(glassBg(16));
+        infoBack.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        infoBack.setElevation(dp(1));
         infoBack.setTranslationX(0);
         infoBack.setAlpha(1f);
         infoBack.setVisibility(View.GONE);
@@ -1066,17 +1070,30 @@ public class MultiActivity extends Activity {
     /** 半透明白色“玻璃”卡片：圆角 + 白色描边，叠在浅蓝背景上。 */
     private GradientDrawable glassBg(int radiusDp) {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF2FFFFFF, 0xD9EEF5FF});
+                new int[]{0xFFFFFFFF, 0xFFFFFFFF});
         g.setCornerRadius(dp(radiusDp));
-        g.setStroke(dp(1), 0xCCFFFFFF);
+        g.setStroke(dp(1), 0xFFE4E4E7);
         return g;
+    }
+
+    private void pressable(View v) {
+        android.animation.StateListAnimator a = new android.animation.StateListAnimator();
+        a.addState(new int[]{android.R.attr.state_pressed}, scaleTo(v, 0.94f));
+        a.addState(new int[]{}, scaleTo(v, 1f));
+        v.setStateListAnimator(a);
+    }
+
+    private android.animation.Animator scaleTo(View v, float scale) {
+        return android.animation.ObjectAnimator.ofPropertyValuesHolder(v,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, scale),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, scale)).setDuration(110);
     }
 
     /** 工具栏按钮：平时透明，按下或处于开启状态时显示淡蓝色底。 */
     private StateListDrawable toolButtonBg(boolean active) {
         StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_pressed}, roundedBg(0xFFCFE1FF));
-        bg.addState(new int[]{}, roundedBg(active ? 0xFFDCEAFF : 0x00FFFFFF));
+        bg.addState(new int[]{android.R.attr.state_pressed}, roundedBg(0xFFE4E4E7));
+        bg.addState(new int[]{}, roundedBg(active ? 0xFFF4F4F5 : 0x00FFFFFF));
         return bg;
     }
 
@@ -1109,13 +1126,13 @@ public class MultiActivity extends Activity {
     private StateListDrawable buttonBackground() {
         StateListDrawable bg = new StateListDrawable();
         GradientDrawable pressed = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFFD3E0F3, 0xFFB9CDE9});
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFFE4E4E7, 0xFFE4E4E7});
         pressed.setCornerRadius(dp(16));
-        pressed.setStroke(dp(1), 0xFFAFC4E4);
+        pressed.setStroke(dp(1), 0xFFD4D4D8);
         GradientDrawable normal = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFFFFFFFF, 0xFFE0EBFF});
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFFFFFFFF, 0xFFFAFAFA});
         normal.setCornerRadius(dp(16));
-        normal.setStroke(dp(1), 0xFFB9CDE9);
+        normal.setStroke(dp(1), 0xFFE4E4E7);
         bg.addState(new int[]{android.R.attr.state_pressed}, pressed);
         bg.addState(new int[]{}, normal);
         return bg;
@@ -1123,6 +1140,7 @@ public class MultiActivity extends Activity {
 
     private IconButton iconButton(int type, View.OnClickListener listener) {
         IconButton b = new IconButton(this, type, COLOR_INK);
+        pressable(b);
         b.setLabel(defaultLabel(type));
         b.setBackground(toolButtonBg(false));
         b.setOnClickListener(listener);
@@ -1166,14 +1184,14 @@ public class MultiActivity extends Activity {
         StateListDrawable bg = new StateListDrawable();
         GradientDrawable pressed = new GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFD3E0F3, 0xFFB9CDE9});
+                new int[]{0xFFE4E4E7, 0xFFE4E4E7});
         pressed.setCornerRadius(dp(14));
-        pressed.setStroke(dp(1), 0xFFAFC4E4);
+        pressed.setStroke(dp(1), 0xFFD4D4D8);
         GradientDrawable normal = new GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFFFFFFF, 0xFFE0EBFF});
+                new int[]{0xFFFFFFFF, 0xFFFAFAFA});
         normal.setCornerRadius(dp(14));
-        normal.setStroke(dp(1), 0xFFB9CDE9);
+        normal.setStroke(dp(1), 0xFFE4E4E7);
         bg.addState(new int[]{android.R.attr.state_pressed}, pressed);
         bg.addState(new int[]{}, normal);
         tv.setBackground(bg);
@@ -1198,7 +1216,7 @@ public class MultiActivity extends Activity {
 
         // 黑色衬底放在最底下：窗口大小固定，画面按手机比例缩放居中，多出来的部分就是黑边
         View letterbox = new View(this);
-        letterbox.setBackgroundColor(Color.BLACK);
+        letterbox.setBackgroundColor(0xFF18181B);
         slot.letterbox = letterbox;
         frame.addView(letterbox, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -1216,7 +1234,8 @@ public class MultiActivity extends Activity {
 
         // 拖动条：只在主窗口上显示，用来拖动换边
         TextView handle = new TextView(this);
-        handle.setText("⇆ 拖动换边");
+        handle.setText("━━");
+        handle.setContentDescription("拖动换边");
         handle.setTextColor(Color.WHITE);
         handle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         handle.setGravity(Gravity.CENTER);
@@ -1269,7 +1288,7 @@ public class MultiActivity extends Activity {
         });
 
         TextView status = new TextView(this);
-        status.setTextColor(COLOR_INK);
+        status.setTextColor(Color.WHITE);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         status.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         // 设备名称区域只响应长按，避免单击与窗口正常操控产生冲突。
@@ -1281,7 +1300,7 @@ public class MultiActivity extends Activity {
         status.setSingleLine(true);
         status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         // 半透明浅色底，减少对主窗口画面和系统通知的遮挡。
-        status.setBackground(roundedBg(0xCCFFFFFF));
+        status.setBackground(roundedBg(0xB318181B));
         status.setPadding(dp(8), dp(4), dp(8), dp(4));
         status.setElevation(dp(1));
         slot.statusView = status;
@@ -1423,7 +1442,8 @@ public class MultiActivity extends Activity {
                 discardPendingDown(slot);
                 slot.frame.animate().cancel();
                 slot.frame.bringToFront();
-                slot.frame.setElevation(dp(4));
+                slot.frame.setElevation(dp(16));
+                slot.frame.animate().scaleX(1.05f).scaleY(1.05f).alpha(0.94f).setDuration(150).start();
             } else if (mode == 0) {
                 mode = 3;
                 if (slot.pendingDown != null && slot.active) {
@@ -1449,6 +1469,10 @@ public class MultiActivity extends Activity {
                         && rawX >= loc[0] && rawX <= loc[0] + mainFrame.getWidth()
                         && rawY >= loc[1] && rawY <= loc[1] + mainFrame.getHeight();
                 finishThumbGesture(slot);
+                slot.frame.animate().cancel();
+                slot.frame.setScaleX(1f);
+                slot.frame.setScaleY(1f);
+                slot.frame.setAlpha(1f);
                 slot.frame.setElevation(dp(1));
                 if (droppedOnMain) {
                     slot.frame.animate().translationX(0).translationY(0).setDuration(100)
@@ -2042,10 +2066,10 @@ public class MultiActivity extends Activity {
             android.text.SpannableString styledStatus = new android.text.SpannableString(statusLabel);
             int stateStart = statusLabel.length() - state.length();
             if (isConnected(slot)) {
-                styledStatus.setSpan(new android.text.style.ForegroundColorSpan(0xFF22A34E),
+                styledStatus.setSpan(new android.text.style.ForegroundColorSpan(0xFF4ADE80),
                         stateStart, statusLabel.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (slot.state == 2 || state.startsWith("已断开")) {
-                styledStatus.setSpan(new android.text.style.ForegroundColorSpan(0xFFD64545),
+                styledStatus.setSpan(new android.text.style.ForegroundColorSpan(0xFFF87171),
                         stateStart, statusLabel.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             slot.statusView.setText(styledStatus);
@@ -2227,7 +2251,7 @@ public class MultiActivity extends Activity {
     private void addStatCell(LinearLayout row, View icon, TextView text, float weight, boolean divider) {
         if (divider) {
             View line = new View(this);
-            line.setBackgroundColor(0xFFD3E0F3);
+            line.setBackgroundColor(0xFFE4E4E7);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(1), dp(14));
             lp.setMargins(dp(3), 0, dp(3), 0);
             row.addView(line, lp);
@@ -2292,9 +2316,9 @@ public class MultiActivity extends Activity {
     private void updatePageDots(boolean details) {
         if (pageDots == null) return;
         android.text.SpannableString dots = new android.text.SpannableString("●  ●");
-        dots.setSpan(new android.text.style.ForegroundColorSpan(details ? 0xFFB9CCE8 : COLOR_FOCUS),
+        dots.setSpan(new android.text.style.ForegroundColorSpan(details ? 0xFFD4D4D8 : COLOR_FOCUS),
                 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        dots.setSpan(new android.text.style.ForegroundColorSpan(details ? COLOR_FOCUS : 0xFFB9CCE8),
+        dots.setSpan(new android.text.style.ForegroundColorSpan(details ? COLOR_FOCUS : 0xFFD4D4D8),
                 3, 4, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         pageDots.setText(dots);
     }
@@ -2406,9 +2430,9 @@ public class MultiActivity extends Activity {
         // 第二页所有信息格统一使用 Android / API 格子的暖白渐变配色。
         GradientDrawable cellBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFFFFFFF, 0xFFF3F7FF});
+                new int[]{0xFFFFFFFF, 0xFFFAFAFA});
         cellBg.setCornerRadius(dp(14));
-        cellBg.setStroke(dp(1), 0xFFD3E0F3);
+        cellBg.setStroke(dp(1), 0xFFE4E4E7);
         cell.setBackground(cellBg);
         TextView key = new TextView(this);
         key.setText(label);
@@ -2879,13 +2903,13 @@ public class MultiActivity extends Activity {
         if (pkg == null) {
             // “编辑”：白色底板加蓝色虚线框
             iconBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xFFFFFFFF, 0xFFEAF2FF});
-            iconBg.setStroke(dp(1), 0xFF9DB6DA, dp(4), dp(3));
+                    new int[]{0xFFFFFFFF, 0xFFFAFAFA});
+            iconBg.setStroke(dp(1), 0xFFD4D4D8, dp(4), dp(3));
         } else {
             // 还没拿到真实图标时：蓝色底板加应用名首字
             iconBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xFF7DADF8, 0xFF2F7BF6});
-            iconBg.setStroke(dp(1), 0xFF2F7BF6);
+                    new int[]{0xFF3F3F46, 0xFF18181B});
+            iconBg.setStroke(dp(1), 0xFF18181B);
         }
         iconBg.setCornerRadius(dp(16));
         iconBox.setBackground(iconBg);
@@ -2894,7 +2918,7 @@ public class MultiActivity extends Activity {
         icon.setPadding(dp(5), dp(5), dp(5), dp(5));
         if (pkg == null) {
             TextView plus = new TextView(this);
-            plus.setText("＋"); plus.setTextColor(0xFF2F7BF6);
+            plus.setText("＋"); plus.setTextColor(0xFF18181B);
             plus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25);
             plus.setGravity(Gravity.CENTER);
             iconBox.addView(plus, new FrameLayout.LayoutParams(-1, -1));
@@ -2923,13 +2947,14 @@ public class MultiActivity extends Activity {
 
         TextView name = new TextView(this);
         name.setText(label);
-        name.setTextColor(0xFF3C4B63);
+        name.setTextColor(0xFF3F3F46);
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         name.setSingleLine(true);
         name.setGravity(Gravity.CENTER);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         chip.addView(name, new LinearLayout.LayoutParams(iconPx + dp(14), LinearLayout.LayoutParams.WRAP_CONTENT));
         chip.setOnClickListener(listener);
+        pressable(chip);
         if (pkg != null) {
             chip.setOnLongClickListener(v -> {
                 showSingleAppEditor(pkg);
@@ -3591,11 +3616,11 @@ public class MultiActivity extends Activity {
         edit.setSingleLine(true);
         edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         edit.setTextColor(COLOR_INK);
-        edit.setHintTextColor(0xFF8EA2BE);
+        edit.setHintTextColor(0xFFA1A1AA);
         edit.setHint(hint);
         edit.setPadding(dp(12), dp(10), dp(12), dp(10));
         edit.setMinHeight(dp(44));
-        edit.setBackground(outlinedBg(0xFFFFFFFF, 0xFFD3E0F3));
+        edit.setBackground(outlinedBg(0xFFFFFFFF, 0xFFE4E4E7));
         return edit;
     }
 
@@ -3657,10 +3682,15 @@ public class MultiActivity extends Activity {
         GradientDrawable cardBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFFFFFFFF, 0xFFEEF4FF});
-        cardBg.setCornerRadius(dp(26));
-        cardBg.setStroke(dp(1), 0xFFC9D9F0);
+        cardBg.setCornerRadius(dp(18));
+        cardBg.setStroke(dp(1), 0xFFE4E4E7);
         card.setBackground(cardBg);
         card.setElevation(dp(8));
+        card.setAlpha(0f);
+        card.setScaleX(0.95f);
+        card.setScaleY(0.95f);
+        card.post(() -> card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start());
 
         TextView heading = new TextView(this);
         heading.setText(title);
@@ -3740,7 +3770,7 @@ public class MultiActivity extends Activity {
         tv.setTextColor(danger ? 0xFFC62828 : COLOR_INK);
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_pressed}, outlinedBg(0xFFE3EDFF, COLOR_LINE));
-        bg.addState(new int[]{}, outlinedBg(0xFFFFFFFF, 0xFFD3E0F3));
+        bg.addState(new int[]{}, outlinedBg(0xFFFFFFFF, 0xFFE4E4E7));
         tv.setBackground(bg);
         return tv;
     }
@@ -4185,9 +4215,9 @@ public class MultiActivity extends Activity {
         section.setPadding(dp(10), dp(8), dp(10), dp(8));
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFFFFFFF, 0xFFF1F6FF});
+                new int[]{0xFFFFFFFF, 0xFFF4F4F5});
         bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), 0xFFD3E0F3);
+        bg.setStroke(dp(1), 0xFFE4E4E7);
         section.setBackground(bg);
         section.setElevation(dp(2));
 

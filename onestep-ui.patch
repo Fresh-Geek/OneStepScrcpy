@@ -1,0 +1,748 @@
+diff --git a/app/src/main/java/org/client/scrcpy/AdbShellActivity.java b/app/src/main/java/org/client/scrcpy/AdbShellActivity.java
+index cda224c..9025791 100644
+--- a/app/src/main/java/org/client/scrcpy/AdbShellActivity.java
++++ b/app/src/main/java/org/client/scrcpy/AdbShellActivity.java
+@@ -72,7 +72,7 @@ public class AdbShellActivity extends Activity {
+             if (granted && usbDevice != null) {
+                 connectUsbShell(usbDevice);
+             } else {
+-                Toast.makeText(AdbShellActivity.this, R.string.usb_permission_denied, Toast.LENGTH_LONG).show();
++                Sonner.show(AdbShellActivity.this, R.string.usb_permission_denied);
+                 finish();
+             }
+         }
+@@ -119,7 +119,7 @@ public class AdbShellActivity extends Activity {
+     private void startUsbShell() {
+         if (!UsbShellCompat.isUsbAvailable()) {
+             appendLine("USB support not available yet (merge main branch)", COLOR_OUTPUT);
+-            Toast.makeText(this, "USB support not available yet (merge main branch)", Toast.LENGTH_LONG).show();
++            Sonner.show(this, "USB support not available yet (merge main branch)");
+             finish();
+             return;
+         }
+@@ -128,7 +128,7 @@ public class AdbShellActivity extends Activity {
+                 UsbDevice usbDevice = UsbShellCompat.findAdbDevice(this);
+                 if (usbDevice == null) {
+                     runOnUiThread(() -> {
+-                        Toast.makeText(AdbShellActivity.this, R.string.usb_no_device, Toast.LENGTH_LONG).show();
++                        Sonner.show(AdbShellActivity.this, R.string.usb_no_device);
+                         finish();
+                     });
+                     return;
+@@ -164,7 +164,7 @@ public class AdbShellActivity extends Activity {
+                 @Override
+                 public void onExited(String reason) {
+                     runOnUiThread(() -> {
+-                        Toast.makeText(AdbShellActivity.this, reason, Toast.LENGTH_LONG).show();
++                        Sonner.show(AdbShellActivity.this, reason);
+                         finish();
+                     });
+                 }
+@@ -212,7 +212,7 @@ public class AdbShellActivity extends Activity {
+             } catch (IOException e) {
+                 Log.e("Scrcpy", "network shell failed", e);
+                 runOnUiThread(() -> {
+-                    Toast.makeText(AdbShellActivity.this, "shell failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
++                    Sonner.show(AdbShellActivity.this, "shell failed: " + e.getMessage());
+                     finish();
+                 });
+             }
+diff --git a/app/src/main/java/org/client/scrcpy/MainActivity.java b/app/src/main/java/org/client/scrcpy/MainActivity.java
+index 1bd884e..839c557 100644
+--- a/app/src/main/java/org/client/scrcpy/MainActivity.java
++++ b/app/src/main/java/org/client/scrcpy/MainActivity.java
+@@ -127,8 +127,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+                 startUsbConnect(device);
+             } else {
+                 Progress.closeDialog();
+-                Toast.makeText(MainActivity.this, R.string.usb_permission_denied,
+-                        Toast.LENGTH_SHORT).show();
++                Sonner.show(MainActivity.this, R.string.usb_permission_denied);
+             }
+         }
+     };
+@@ -169,7 +168,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+                             if (serviceBound) {
+                                 showMainView();
+                             }
+-                            Toast.makeText(context, "Connection Timed out 2", Toast.LENGTH_SHORT).show();
++                            Sonner.show(context, "Connection Timed out 2");
+                         } else {
+                             first_time = false;
+                             applyClientOrientationFromRemote();
+@@ -515,7 +514,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+     private void shareSessionLog() {
+         java.io.File logFile = SessionLog.getFile();
+         if (logFile == null || !logFile.exists() || logFile.length() == 0) {
+-            Toast.makeText(this, R.string.share_log_empty, Toast.LENGTH_SHORT).show();
++            Sonner.show(this, R.string.share_log_empty);
+             return;
+         }
+         String subject = getString(R.string.share_log_subject, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE);
+@@ -532,7 +531,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+             startActivity(Intent.createChooser(send, getString(R.string.action_share_log)));
+         } catch (Exception e) {
+             SessionLog.e("Share log failed", e);
+-            Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
++            Sonner.show(this, e.getMessage());
+         }
+     }
+ 
+@@ -601,7 +600,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+                 // aSwitch1.setVisibility(View.GONE);
+             } else {
+                 aSwitch1.setClickable(true);
+-                aSwitch1.setTextColor(Color.WHITE);
++                aSwitch1.setTextColor(0xFF16253B);
+                 // aSwitch1.setVisibility(View.VISIBLE);
+             }
+         });
+@@ -1207,7 +1206,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+         if (timestamp == 0) {
+             if (serviceBound) {
+                 timestamp = SystemClock.uptimeMillis();
+-                Toast.makeText(context, "Press again to exit", Toast.LENGTH_SHORT).show();
++                Sonner.show(context, "Press again to exit");
+             } else {
+                 finish();
+             }
+@@ -1252,7 +1251,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+     private void confirmRebootRemoteDevice() {
+         getAttributes();
+         if (TextUtils.isEmpty(serverAdr)) {
+-            Toast.makeText(context, "Server Address Empty", Toast.LENGTH_SHORT).show();
++            Sonner.show(context, "Server Address Empty");
+             return;
+         }
+         String[] serverInfo = Util.getServerHostAndPort(serverAdr);
+@@ -1276,7 +1275,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+                 if (MainActivity.this.isFinishing()) {
+                     return;
+                 }
+-                Toast.makeText(context, getString(R.string.reboot_sent, device), Toast.LENGTH_SHORT).show();
++                Sonner.show(context, getString(R.string.reboot_sent, device));
+                 startStatusMonitor();
+             });
+         });
+@@ -1285,7 +1284,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+     private void confirmPowerOffRemoteDevice() {
+         getAttributes();
+         if (TextUtils.isEmpty(serverAdr)) {
+-            Toast.makeText(context, "Server Address Empty", Toast.LENGTH_SHORT).show();
++            Sonner.show(context, "Server Address Empty");
+             return;
+         }
+         String[] serverInfo = Util.getServerHostAndPort(serverAdr);
+@@ -1309,7 +1308,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+                 if (MainActivity.this.isFinishing()) {
+                     return;
+                 }
+-                Toast.makeText(context, getString(R.string.power_off_sent, device), Toast.LENGTH_SHORT).show();
++                Sonner.show(context, getString(R.string.power_off_sent, device));
+                 startStatusMonitor();
+             });
+         });
+@@ -1359,14 +1358,14 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+                 } else {
+                     ThreadUtils.post(() -> {
+                         Progress.closeDialog();
+-                        Toast.makeText(context, "Network OR ADB connection failed", Toast.LENGTH_SHORT).show();
++                        Sonner.show(context, "Network OR ADB connection failed");
+                         startStatusMonitor();
+                         connectExitExt();
+                     });
+                 }
+             });
+         } else {
+-            Toast.makeText(context, "Server Address Empty", Toast.LENGTH_SHORT).show();
++            Sonner.show(context, "Server Address Empty");
+             startStatusMonitor();
+             connectExitExt();
+         }
+@@ -1533,11 +1532,11 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+         }
+         UsbDevice device = UsbAdb.findAdbDevice(usbManager);
+         if (device == null) {
+-            Toast.makeText(context, R.string.usb_no_device, Toast.LENGTH_LONG).show();
++            Sonner.show(context, R.string.usb_no_device);
+             return;
+         }
+         if (AdbConnection.findAdbInterface(device) == null) {
+-            Toast.makeText(context, R.string.usb_no_adb_interface, Toast.LENGTH_LONG).show();
++            Sonner.show(context, R.string.usb_no_adb_interface);
+             return;
+         }
+         if (usbManager.hasPermission(device)) {
+@@ -1600,9 +1599,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+                 }
+                 ThreadUtils.post(() -> {
+                     Progress.closeDialog();
+-                    Toast.makeText(context,
+-                            getString(R.string.usb_connect_failed) + " " + message,
+-                            Toast.LENGTH_LONG).show();
++                    Sonner.show(context, getString(R.string.usb_connect_failed) + " " + message);
+                     connectExitExt();
+                 });
+             }
+@@ -1615,7 +1612,7 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
+     protected void connectSuccessExt() {
+         Dialog.closeDialogs();
+         if (autoResolutionEnabled && resolutionLimitSource != null) {
+-            Toast.makeText(context, formatActiveStreamResolutionMessage(), Toast.LENGTH_LONG).show();
++            Sonner.show(context, formatActiveStreamResolutionMessage());
+         }
+     }
+ 
+diff --git a/app/src/main/java/org/client/scrcpy/MultiActivity.java b/app/src/main/java/org/client/scrcpy/MultiActivity.java
+index a895cf7..21911a2 100644
+--- a/app/src/main/java/org/client/scrcpy/MultiActivity.java
++++ b/app/src/main/java/org/client/scrcpy/MultiActivity.java
+@@ -551,9 +551,9 @@ public class MultiActivity extends Activity {
+             density = context.getResources().getDisplayMetrics().density;
+             fill.setColor(COLOR_EMPTY);
+             dash.setStyle(Paint.Style.STROKE);
+-            dash.setColor(0xFF9DB6DA);
++            dash.setColor(0xFFAFC4E4);
+             dash.setStrokeWidth(density * 1.5f);
+-            dash.setPathEffect(new DashPathEffect(new float[]{density * 6f, density * 5f}, 0f));
++            dash.setPathEffect(new DashPathEffect(new float[]{density * 4f, density * 4f}, 0f));
+             plus.setStyle(Paint.Style.STROKE);
+             plus.setColor(0xFF8EA2BE);
+             plus.setStrokeCap(Paint.Cap.ROUND);
+@@ -1584,7 +1584,7 @@ public class MultiActivity extends Activity {
+     }
+ 
+     private void toast(String msg) {
+-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
++        Sonner.show(this, msg);
+     }
+ 
+     // ------------------------------------------------------------ 焦点和布局
+diff --git a/app/src/main/java/org/client/scrcpy/Sonner.java b/app/src/main/java/org/client/scrcpy/Sonner.java
+new file mode 100644
+index 0000000..b4b4fcf
+--- /dev/null
++++ b/app/src/main/java/org/client/scrcpy/Sonner.java
+@@ -0,0 +1,62 @@
++package org.client.scrcpy;
++
++import android.app.Activity;
++import android.content.Context;
++import android.graphics.drawable.GradientDrawable;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++import android.widget.TextView;
++import android.widget.Toast;
++
++/** Sonner 风格的底部提示卡片；非 Activity 环境退回系统 Toast。 */
++public final class Sonner {
++    private static final String TAG = "sonner";
++
++    private Sonner() {
++    }
++
++    public static void show(Context context, int resId) {
++        show(context, context.getText(resId));
++    }
++
++    public static void show(Context context, CharSequence msg) {
++        if (!(context instanceof Activity) || ((Activity) context).isFinishing()) {
++            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show();
++            return;
++        }
++        Activity activity = (Activity) context;
++        activity.runOnUiThread(() -> attach(activity, msg));
++    }
++
++    private static void attach(Activity activity, CharSequence msg) {
++        ViewGroup root = (ViewGroup) activity.getWindow().getDecorView();
++        View old = root.findViewWithTag(TAG);
++        if (old != null) {
++            root.removeView(old);
++        }
++        float d = activity.getResources().getDisplayMetrics().density;
++        TextView card = new TextView(activity);
++        card.setTag(TAG);
++        card.setText(msg);
++        card.setTextSize(14);
++        card.setTextColor(0xFF16253B);
++        card.setPadding((int) (16 * d), (int) (14 * d), (int) (16 * d), (int) (14 * d));
++        GradientDrawable bg = new GradientDrawable();
++        bg.setColor(0xFFFFFFFF);
++        bg.setCornerRadius(12 * d);
++        bg.setStroke((int) d, 0xFFD3E0F3);
++        card.setBackground(bg);
++        card.setElevation(8 * d);
++        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
++        lp.setMargins((int) (16 * d), 0, (int) (16 * d), (int) (64 * d));
++        root.addView(card, lp);
++        card.setAlpha(0f);
++        card.setTranslationY(24 * d);
++        card.animate().alpha(1f).translationY(0f).setDuration(220).start();
++        card.postDelayed(() -> card.animate().alpha(0f).translationY(24 * d).setDuration(180)
++                .withEndAction(() -> root.removeView(card)).start(), 2600);
++    }
++}
+diff --git a/app/src/main/res/drawable/btn_selector.xml b/app/src/main/res/drawable/btn_selector.xml
+index 6228001..ed1f1f8 100644
+--- a/app/src/main/res/drawable/btn_selector.xml
++++ b/app/src/main/res/drawable/btn_selector.xml
+@@ -1,5 +1 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<selector xmlns:android="http://schemas.android.com/apk/res/android">
+-    <item android:drawable="@drawable/btn_global" android:state_pressed="false" />
+-    <item android:drawable="@drawable/btn_click" android:state_pressed="true" />
+-</selector>
+\ No newline at end of file
++<selector xmlns:android="http://schemas.android.com/apk/res/android"><item android:state_pressed="true"><shape><solid android:color="#D3E0F3"/><corners android:radius="10dp"/><stroke android:width="1dp" android:color="#AFC4E4"/></shape></item><item><shape><solid android:color="#FFFFFF"/><corners android:radius="10dp"/><stroke android:width="1dp" android:color="#D3E0F3"/></shape></item></selector>
+\ No newline at end of file
+diff --git a/app/src/main/res/drawable/edit_background.xml b/app/src/main/res/drawable/edit_background.xml
+index 81cd3e0..cf271d0 100644
+--- a/app/src/main/res/drawable/edit_background.xml
++++ b/app/src/main/res/drawable/edit_background.xml
+@@ -1,12 +1 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+-    <item>
+-        <shape android:shape="rectangle">
+-            <solid android:color="#00000000" />
+-            <corners android:radius="2dp" />
+-            <stroke
+-                android:width="1dp"
+-                android:color="#D0D0D0" />
+-        </shape>
+-    </item>
+-</layer-list>
+\ No newline at end of file
++<selector xmlns:android="http://schemas.android.com/apk/res/android"><item android:state_focused="true"><shape><solid android:color="#FFFFFF"/><corners android:radius="10dp"/><stroke android:width="1dp" android:color="#2F7BF6"/></shape></item><item><shape><solid android:color="#FFFFFF"/><corners android:radius="10dp"/><stroke android:width="1dp" android:color="#D3E0F3"/></shape></item></selector>
+\ No newline at end of file
+diff --git a/app/src/main/res/drawable/surface_card.xml b/app/src/main/res/drawable/surface_card.xml
+new file mode 100644
+index 0000000..2f2a271
+--- /dev/null
++++ b/app/src/main/res/drawable/surface_card.xml
+@@ -0,0 +1 @@
++<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#FFFFFF"/><corners android:radius="16dp"/><stroke android:width="1dp" android:color="#D3E0F3"/></shape>
+\ No newline at end of file
+diff --git a/app/src/main/res/drawable/switch_thumb.xml b/app/src/main/res/drawable/switch_thumb.xml
+new file mode 100644
+index 0000000..7fa1340
+--- /dev/null
++++ b/app/src/main/res/drawable/switch_thumb.xml
+@@ -0,0 +1 @@
++<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="2dp"><shape android:shape="oval"><solid android:color="#FFFFFF"/><size android:width="20dp" android:height="20dp"/></shape></inset>
+\ No newline at end of file
+diff --git a/app/src/main/res/drawable/switch_track.xml b/app/src/main/res/drawable/switch_track.xml
+new file mode 100644
+index 0000000..3f90dbd
+--- /dev/null
++++ b/app/src/main/res/drawable/switch_track.xml
+@@ -0,0 +1 @@
++<selector xmlns:android="http://schemas.android.com/apk/res/android"><item android:state_checked="true"><shape><solid android:color="#2F7BF6"/><corners android:radius="12dp"/><size android:width="44dp" android:height="24dp"/></shape></item><item><shape><solid android:color="#C3D3EC"/><corners android:radius="12dp"/><size android:width="44dp" android:height="24dp"/></shape></item></selector>
+\ No newline at end of file
+diff --git a/app/src/main/res/drawable/window_bg.xml b/app/src/main/res/drawable/window_bg.xml
+new file mode 100644
+index 0000000..794b957
+--- /dev/null
++++ b/app/src/main/res/drawable/window_bg.xml
+@@ -0,0 +1 @@
++<shape xmlns:android="http://schemas.android.com/apk/res/android"><gradient android:angle="270" android:startColor="#EEF5FF" android:endColor="#C9DEFB"/></shape>
+\ No newline at end of file
+diff --git a/app/src/main/res/layout/activity_main.xml b/app/src/main/res/layout/activity_main.xml
+index 43280e4..387a3df 100644
+--- a/app/src/main/res/layout/activity_main.xml
++++ b/app/src/main/res/layout/activity_main.xml
+@@ -3,7 +3,7 @@
+     xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="match_parent"
+     android:layout_height="match_parent"
+-    android:background="#1D2228"
++    android:background="@drawable/window_bg"
+     android:orientation="vertical">
+ 
+     <FrameLayout
+@@ -11,7 +11,7 @@
+         android:layout_width="match_parent"
+         android:layout_height="80dp"
+         android:layout_gravity="top"
+-        android:background="#3C93F0">
++        android:background="@android:color/transparent">
+ 
+         <TextView
+             android:id="@+id/app_title"
+@@ -25,7 +25,7 @@
+             android:gravity="center_vertical"
+             android:padding="20dp"
+             android:text="Scrcpy For Android"
+-            android:textColor="@color/white" />
++            android:textColor="#16253B" />
+ 
+     </FrameLayout>
+ 
+@@ -43,7 +43,7 @@
+             android:layout_marginLeft="20dp"
+             android:layout_marginTop="10dp"
+             android:layout_marginRight="20dp"
+-            android:background="#1D2228"
++            android:background="@drawable/window_bg"
+ 
+             android:orientation="vertical"
+             tools:context=".MainActivity">
+@@ -54,7 +54,7 @@
+                 android:layout_marginLeft="10dp"
+                 android:layout_marginTop="5dp"
+                 android:layout_marginRight="10dp"
+-                android:background="@color/btn_color_nomal"
++                android:background="@drawable/btn_selector"
+                 android:orientation="vertical"
+                 android:paddingLeft="10dp"
+                 android:paddingTop="5dp"
+@@ -74,7 +74,7 @@
+                         android:layout_weight="1"
+                         android:text="@string/label_server_ip"
+                         android:textAppearance="@android:style/TextAppearance"
+-                        android:textColor="@color/white" />
++                        android:textColor="#16253B" />
+ 
+                     <View
+                         android:id="@+id/status_led"
+@@ -115,7 +115,7 @@
+                         android:minHeight="50dp"
+                         android:paddingLeft="5dp"
+                         android:paddingRight="5dp"
+-                        android:textColor="@color/white"
++                        android:textColor="#16253B"
+                         android:textColorHint="#A8AAB5"
+                         tools:ignore="LabelFor,SpeakableTextPresentCheck" />
+ 
+@@ -146,7 +146,7 @@
+                 android:layout_marginLeft="10dp"
+                 android:layout_marginTop="10dp"
+                 android:layout_marginRight="10dp"
+-                android:background="@color/btn_color_nomal"
++                android:background="@drawable/btn_selector"
+                 android:orientation="vertical"
+                 android:paddingLeft="10dp"
+                 android:paddingTop="5dp"
+@@ -157,7 +157,7 @@
+                     android:layout_height="wrap_content"
+                     android:text="@string/label_video_resolution"
+                     android:textAppearance="@android:style/TextAppearance"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     android:textSize="16sp" />
+ 
+                 <Spinner
+@@ -168,7 +168,7 @@
+                     android:layout_marginRight="20dp"
+                     android:entries="@array/options_resolution_keys"
+                     android:minHeight="48dp"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     tools:ignore="DuplicateSpeakableTextCheck" />
+ 
+                 <TextView
+@@ -178,7 +178,7 @@
+                     android:layout_marginLeft="20dp"
+                     android:layout_marginRight="20dp"
+                     android:layout_marginBottom="4dp"
+-                    android:textColor="#A8C8E8"
++                    android:textColor="#67788F"
+                     android:textSize="13sp"
+                     android:visibility="gone" />
+ 
+@@ -190,7 +190,7 @@
+                 android:layout_marginLeft="10dp"
+                 android:layout_marginTop="10dp"
+                 android:layout_marginRight="10dp"
+-                android:background="@color/btn_color_nomal"
++                android:background="@drawable/btn_selector"
+                 android:orientation="vertical"
+                 android:paddingLeft="10dp"
+                 android:paddingTop="5dp"
+@@ -201,7 +201,7 @@
+                     android:layout_height="wrap_content"
+                     android:text="@string/label_video_bitrate"
+                     android:textAppearance="@android:style/TextAppearance"
+-                    android:textColor="@color/white" />
++                    android:textColor="#16253B" />
+ 
+                 <Spinner
+                     android:id="@+id/spinner_video_bitrate"
+@@ -211,7 +211,7 @@
+                     android:layout_marginRight="20dp"
+                     android:entries="@array/options_bitrate_keys"
+                     android:minHeight="48dp"
+-                    android:textColor="@color/white" />
++                    android:textColor="#16253B" />
+ 
+             </LinearLayout>
+ 
+@@ -221,7 +221,7 @@
+                 android:layout_marginLeft="10dp"
+                 android:layout_marginTop="10dp"
+                 android:layout_marginRight="10dp"
+-                android:background="@color/btn_color_nomal"
++                android:background="@drawable/btn_selector"
+                 android:orientation="vertical"
+                 android:paddingLeft="10dp"
+                 android:paddingTop="5dp"
+@@ -232,7 +232,7 @@
+                     android:layout_height="wrap_content"
+                     android:text="@string/delay_control"
+                     android:textAppearance="@android:style/TextAppearance"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     android:textSize="16sp" />
+ 
+                 <Spinner
+@@ -243,7 +243,7 @@
+                     android:layout_marginRight="20dp"
+                     android:entries="@array/options_delay_keys"
+                     android:minHeight="48dp"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     tools:ignore="DuplicateSpeakableTextCheck" />
+ 
+             </LinearLayout>
+@@ -256,12 +256,12 @@
+                 android:layout_marginLeft="10dp"
+                 android:layout_marginTop="10dp"
+                 android:layout_marginRight="10dp"
+-                android:background="@color/btn_color_nomal"
++                android:background="@drawable/btn_selector"
+                 android:gravity="center"
+                 android:clickable="true"
+                 android:focusable="true"
+                 android:text="@string/more_settings"
+-                android:textColor="@color/white"
++                android:textColor="#16253B"
+                 android:textSize="15sp" />
+ 
+             <!-- 包含 tre Switch + encoder -->
+@@ -281,7 +281,7 @@
+                     android:layout_marginLeft="10dp"
+                     android:layout_marginTop="10dp"
+                     android:layout_marginRight="10dp"
+-                    android:background="@color/btn_color_nomal"
++                    android:background="@drawable/btn_selector"
+                     android:orientation="vertical"
+                     android:paddingLeft="10dp"
+                     android:paddingTop="5dp"
+@@ -293,7 +293,7 @@
+                         android:layout_height="wrap_content"
+                         android:text="@string/label_video_encoder"
+                         android:textAppearance="@android:style/TextAppearance"
+-                        android:textColor="@color/white"
++                        android:textColor="#16253B"
+                         android:textSize="15sp" />
+ 
+                     <EditText
+@@ -309,7 +309,7 @@
+                         android:minHeight="48dp"
+                         android:paddingLeft="8dp"
+                         android:paddingRight="8dp"
+-                        android:textColor="@color/white"
++                        android:textColor="#16253B"
+                         android:textColorHint="#A8AAB5"
+                         android:textSize="13sp" />
+                 </LinearLayout>
+@@ -320,7 +320,7 @@
+                     android:layout_marginLeft="10dp"
+                     android:layout_marginTop="10dp"
+                     android:layout_marginRight="10dp"
+-                    android:background="@color/btn_color_nomal"
++                    android:background="@drawable/btn_selector"
+                     android:orientation="vertical"
+                     android:paddingLeft="10dp"
+                     android:paddingTop="5dp"
+@@ -331,7 +331,7 @@
+                         android:layout_height="wrap_content"
+                         android:text="@string/label_video_codec"
+                         android:textAppearance="@android:style/TextAppearance"
+-                        android:textColor="@color/white"
++                        android:textColor="#16253B"
+                         android:textSize="16sp" />
+ 
+                     <Spinner
+@@ -342,7 +342,7 @@
+                         android:layout_marginRight="20dp"
+                         android:entries="@array/options_codec_keys"
+                         android:minHeight="48dp"
+-                        android:textColor="@color/white" />
++                        android:textColor="#16253B" />
+ 
+                 </LinearLayout>
+ 
+@@ -352,7 +352,7 @@
+                     android:layout_marginLeft="10dp"
+                     android:layout_marginTop="10dp"
+                     android:layout_marginRight="10dp"
+-                    android:background="@color/btn_color_nomal"
++                    android:background="@drawable/btn_selector"
+                     android:orientation="vertical"
+                     android:paddingLeft="10dp"
+                     android:paddingTop="5dp"
+@@ -363,7 +363,7 @@
+                         android:layout_height="wrap_content"
+                         android:text="@string/label_video_fps"
+                         android:textAppearance="@android:style/TextAppearance"
+-                        android:textColor="@color/white"
++                        android:textColor="#16253B"
+                         android:textSize="16sp" />
+ 
+                     <Spinner
+@@ -374,7 +374,7 @@
+                         android:layout_marginRight="20dp"
+                         android:entries="@array/options_fps_keys"
+                         android:minHeight="48dp"
+-                        android:textColor="@color/white" />
++                        android:textColor="#16253B" />
+ 
+                 </LinearLayout>
+ 
+@@ -385,12 +385,12 @@
+                     android:layout_marginLeft="10dp"
+                     android:layout_marginTop="10dp"
+                     android:layout_marginRight="10dp"
+-                    android:background="@color/btn_color_nomal"
++                    android:background="@drawable/btn_selector"
+                     android:gravity="center_vertical"
+                     android:paddingLeft="10dp"
+                     android:paddingRight="10dp"
+                     android:text="@string/switch0"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     android:textSize="15sp" />
+ 
+                 <Switch
+@@ -400,12 +400,12 @@
+                     android:layout_marginLeft="10dp"
+                     android:layout_marginTop="10dp"
+                     android:layout_marginRight="10dp"
+-                    android:background="@color/btn_color_nomal"
++                    android:background="@drawable/btn_selector"
+                     android:gravity="center_vertical"
+                     android:paddingLeft="10dp"
+                     android:paddingRight="10dp"
+                     android:text="@string/switch1"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     android:textSize="15sp" />
+ 
+                 <Switch
+@@ -415,12 +415,12 @@
+                     android:layout_marginLeft="10dp"
+                     android:layout_marginTop="10dp"
+                     android:layout_marginRight="10dp"
+-                    android:background="@color/btn_color_nomal"
++                    android:background="@drawable/btn_selector"
+                     android:gravity="center_vertical"
+                     android:paddingLeft="10dp"
+                     android:paddingRight="10dp"
+                     android:text="@string/switch_audio"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     android:textSize="15sp" />
+ 
+             </LinearLayout>
+@@ -434,7 +434,7 @@
+                 android:layout_marginRight="10dp"
+                 android:background="@drawable/btn_selector"
+                 android:text="@string/action_start"
+-                android:textColor="@color/white"
++                android:textColor="#16253B"
+                 android:textSize="16sp" />
+ 
+             <LinearLayout
+@@ -454,7 +454,7 @@
+                     android:layout_weight="1"
+                     android:background="@drawable/btn_selector"
+                     android:text="@string/action_adb_terminal"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     android:textSize="13sp" />
+ 
+                 <Button
+@@ -465,7 +465,7 @@
+                     android:layout_weight="1"
+                     android:background="@drawable/btn_selector"
+                     android:text="@string/action_adb_shell"
+-                    android:textColor="@color/white"
++                    android:textColor="#16253B"
+                     android:textSize="13sp" />
+             </LinearLayout>
+ 
+@@ -478,7 +478,7 @@
+                 android:layout_marginRight="10dp"
+                 android:background="@drawable/btn_selector"
+                 android:text="@string/action_reboot"
+-                android:textColor="@color/white"
++                android:textColor="#16253B"
+                 android:textSize="15sp"
+                 android:visibility="gone" />
+ 
+@@ -491,7 +491,7 @@
+                 android:layout_marginRight="10dp"
+                 android:background="@drawable/btn_selector"
+                 android:text="@string/action_power_off"
+-                android:textColor="@color/white"
++                android:textColor="#16253B"
+                 android:textSize="15sp"
+                 android:visibility="gone" />
+ 
+@@ -505,7 +505,7 @@
+                 android:layout_marginBottom="20dp"
+                 android:background="@drawable/btn_selector"
+                 android:text="@string/action_share_log"
+-                android:textColor="@color/white"
++                android:textColor="#16253B"
+                 android:textSize="15sp"
+                 android:visibility="gone" />
+         </LinearLayout>
+diff --git a/app/src/main/res/values/styles.xml b/app/src/main/res/values/styles.xml
+index 80595fc..a706f1e 100644
+--- a/app/src/main/res/values/styles.xml
++++ b/app/src/main/res/values/styles.xml
+@@ -4,8 +4,12 @@
+     <style name="AppTheme" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+         <!-- Customize your theme here. -->
+         <!--        <item name="android:textColor">@color/white</item>-->
+-        <item name="android:textColorHint">#A8AAB5</item>
+-        <item name="android:colorPrimaryDark" tools:ignore="NewApi">#3C93F0
++        <item name="android:textColorHint">#8EA2BE</item>
++        <item name="android:colorAccent">#2F7BF6</item>
++        <item name="android:windowLightStatusBar" tools:targetApi="23">true</item>
++        <item name="android:switchStyle">@style/AppSwitch</item>
++        <item name="android:alertDialogTheme">@style/AppDialog</item>
++        <item name="android:colorPrimaryDark" tools:ignore="NewApi">#EEF5FF
+         </item>  <!--这一句控制状态栏背景颜色-->
+ 
+         <!--    spinner 下拉文本颜色    -->
+@@ -13,10 +17,21 @@
+         <item name="android:spinnerItemStyle">@style/mySpinnerItemStyle</item>
+ 
+         <!--给window窗口设置背景图-->
+-        <item name="android:windowBackground">@color/theme_color</item>
++        <item name="android:windowBackground">@drawable/window_bg</item>
+     </style>
+ 
+     <style name="mySpinnerItemStyle" parent="@android:style/Widget.Holo.DropDownItem.Spinner">
+-        <item name="android:textColor">@color/white</item>
++        <item name="android:textColor">#16253B</item>
++    </style>
++    <style name="AppSwitch" parent="android:Widget.Material.CompoundButton.Switch">
++        <item name="android:thumb">@drawable/switch_thumb</item>
++        <item name="android:track">@drawable/switch_track</item>
++        <item name="android:switchMinWidth">44dp</item>
++        <item name="android:showText">false</item>
++    </style>
++
++    <style name="AppDialog" parent="android:Theme.Material.Light.Dialog.Alert">
++        <item name="android:colorAccent">#2F7BF6</item>
++        <item name="android:windowBackground">@drawable/surface_card</item>
+     </style>
+ </resources>
