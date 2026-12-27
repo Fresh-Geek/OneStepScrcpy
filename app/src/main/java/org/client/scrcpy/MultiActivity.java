@@ -1278,7 +1278,8 @@ public class MultiActivity extends Activity {
         status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         // 半透明浅色底，减少对主窗口画面和系统通知的遮挡。
         status.setBackground(roundedBg(0xB318181B));
-        status.setPadding(dp(8), dp(4), dp(8), dp(4));
+        status.setPadding(dp(8), 0, dp(8), 0);
+        status.setGravity(Gravity.CENTER_VERTICAL);
         status.setElevation(dp(1));
         slot.statusView = status;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -1984,6 +1985,10 @@ public class MultiActivity extends Activity {
         int availH = Math.max(1, ch - 2 * pad - handleH);
         int[] r = remoteSize(slot);
 
+        // 设备名称单独占一行，不盖在手机画面上
+        int labelH = slot.active ? dp(focused ? 24 : 20) : 0;
+        availH = Math.max(1, availH - labelH);
+
         FrameLayout.LayoutParams lblp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         lblp.topMargin = handleH;
@@ -1992,7 +1997,7 @@ public class MultiActivity extends Activity {
         // TextureView 铺满窗口内部，画面的缩放、居中、旋转全部由矩阵完成
         FrameLayout.LayoutParams svlp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        svlp.topMargin = handleH;
+        svlp.topMargin = handleH + labelH;
         slot.view.setLayoutParams(svlp);
         slot.view.setTransform(videoMatrix(availW, availH, slot.rotation, r[0], r[1]));
 
@@ -2001,7 +2006,7 @@ public class MultiActivity extends Activity {
         pllp.topMargin = handleH;
         slot.plus.setLayoutParams(pllp);
         FrameLayout.LayoutParams stlp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+                FrameLayout.LayoutParams.WRAP_CONTENT, labelH);
         stlp.gravity = Gravity.TOP | Gravity.START;
         stlp.topMargin = handleH;
         slot.statusView.setLayoutParams(stlp);
@@ -4395,7 +4400,8 @@ public class MultiActivity extends Activity {
      * 画面和触摸不再经过本机 adb 转发；其他地址仍走 adb。
      */
     private String videoTarget(Slot slot) {
-        if (slot.addr != null) {
+        // 小窗的 server 监听的不是 7007 端口，仍然走 adb 转发
+        if (!slot.isApp && slot.addr != null) {
             String host = slot.addr.split(":")[0];
             if (host.matches("100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d+\\.\\d+")) {
                 return host + ":7007";
