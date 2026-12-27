@@ -42,7 +42,6 @@ import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
@@ -71,28 +70,16 @@ import android.widget.Toast;
 
 import org.client.scrcpy.utils.AdbHelper;
 import org.client.scrcpy.utils.Util;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.InterfaceAddress;
-import java.net.NetworkInterface;
-import java.net.Socket;
-import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -101,13 +88,10 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.Enumeration;
 import java.util.Iterator;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -183,7 +167,6 @@ public class MultiActivity extends Activity {
     private static final long MAX_ICON_APK_BYTES = 400L * 1024 * 1024;
     // ADB TCP 默认端口，局域网和 Tailscale 扫描都探测这个端口
     private static final int ADB_PORT = 5555;
-    private static final String TS_DEVICES_URL = "https://api.tailscale.com/api/v2/tailnet/-/devices";
 
     private static final int KEY_BACK = 4;
     private static final int KEY_HOME = 3;
@@ -2725,7 +2708,7 @@ public class MultiActivity extends Activity {
         return TextUtils.isEmpty(value) ? "—" : value;
     }
 
-    private static String firstLine(String s) {
+    static String firstLine(String s) {
         if (s == null) {
             return "";
         }
@@ -3956,59 +3939,6 @@ public class MultiActivity extends Activity {
 
     // ---- Tailscale
 
-    private static class TsPeer {
-        final String name;
-        final String ip;
-        final String os;
-        volatile boolean open = false;
-
-        TsPeer(String name, String ip, String os) {
-            this.name = name;
-            this.ip = ip;
-            this.os = os;
-        }
-    }
-
-    /** Tailscale 分配的地址都在 100.64.0.0/10（100.64.x.x ~ 100.127.x.x）。 */
-    private static boolean isTailscaleIp(String ip) {
-        if (ip == null) return false;
-        String[] parts = ip.trim().split("\\.");
-        if (parts.length != 4) return false;
-        try {
-            int a = Integer.parseInt(parts[0]);
-            int b = Integer.parseInt(parts[1]);
-            return a == 100 && b >= 64 && b <= 127;
-        } catch (NumberFormatException e) {
-            return false;
-        }
-    }
-
-    /** 本机上 Tailscale 网卡的 IPv4 地址；为空说明 Tailscale 没连上。 */
-    private List<String> tailscaleLocalIps() {
-        List<String> result = new ArrayList<>();
-        try {
-            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            while (interfaces != null && interfaces.hasMoreElements()) {
-                NetworkInterface network = interfaces.nextElement();
-                try {
-                    if (!network.isUp()) continue;
-                } catch (Exception ignored) {
-                    continue;
-                }
-                Enumeration<InetAddress> addresses = network.getInetAddresses();
-                while (addresses.hasMoreElements()) {
-                    InetAddress inet = addresses.nextElement();
-                    if (inet instanceof Inet4Address && isTailscaleIp(inet.getHostAddress())) {
-                        result.add(inet.getHostAddress());
-                    }
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Cannot enumerate network interfaces", e);
-        }
-        return result;
-    }
-
     private static String hostOf(String addr) {
         int colon = addr.lastIndexOf(':');
         return colon > 0 ? addr.substring(0, colon) : addr;
@@ -4024,113 +3954,34 @@ public class MultiActivity extends Activity {
         return "历史设备";
     }
 
-    /** 用 Tailscale API 读取整个 tailnet 的设备列表（需要用户提供 API 密钥）。 */
-    private List<TsPeer> fetchTailnetDevices(String apiKey) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(TS_DEVICES_URL).openConnection();
-        try {
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(12000);
-            String basic = Base64.encodeToString((apiKey + ":").getBytes("UTF-8"), Base64.NO_WRAP);
-            conn.setRequestProperty("Authorization", "Basic " + basic);
-            int code = conn.getResponseCode();
-            if (code == 401 || code == 403) {
-                throw new IOException("密钥无效或已过期（HTTP " + code + "）");
-            }
-            if (code != 200) {
-                throw new IOException("服务器返回 HTTP " + code);
-            }
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            try (InputStream in = conn.getInputStream()) {
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            }
-            List<TsPeer> list = new ArrayList<>();
-            JSONArray arr = new JSONObject(bos.toString("UTF-8")).optJSONArray("devices");
-            if (arr == null) return list;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                String name = o.optString("hostname", "");
-                if (name.isEmpty()) name = o.optString("name", "");
-                JSONArray addrs = o.optJSONArray("addresses");
-                String ip = null;
-                if (addrs != null) {
-                    for (int j = 0; j < addrs.length(); j++) {
-                        String a = addrs.optString(j);
-                        if (isTailscaleIp(a)) {
-                            ip = a;
-                            break;
-                        }
-                    }
-                }
-                if (ip != null) list.add(new TsPeer(name, ip, o.optString("os", "")));
-            }
-            return list;
-        } catch (IOException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IOException(e.getMessage() == null ? e.toString() : e.getMessage());
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    /** 并发探测每台设备的 5555 端口是否开放（Tailscale 网络延迟比局域网高，超时放宽到 2 秒）。 */
-    private void probePeers(List<TsPeer> peers) {
-        ExecutorService pool = Executors.newFixedThreadPool(16);
-        try {
-            List<Future<?>> tasks = new ArrayList<>();
-            for (final TsPeer peer : peers) {
-                tasks.add(pool.submit(() -> {
-                    try (Socket socket = new Socket()) {
-                        socket.connect(new InetSocketAddress(peer.ip, ADB_PORT), 2000);
-                        peer.open = true;
-                    } catch (Exception ignored) {
-                        peer.open = false;
-                    }
-                }));
-            }
-            for (Future<?> task : tasks) {
-                try {
-                    task.get(15, TimeUnit.SECONDS);
-                } catch (Exception ignored) {
-                    task.cancel(true);
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
     private void scanTailscale(final EditText target, final LinearLayout panel) {
         setInlinePanelMessage(panel, "正在查找 Tailscale 设备…");
         new Thread(() -> {
-            final List<String> localIps = tailscaleLocalIps();
+            final List<String> localIps = DeviceScanner.tailscaleLocalIps();
             final boolean vpnUp = !localIps.isEmpty();
             final String apiKey = prefs.getString("ts_api_key", "").trim();
-            final List<TsPeer> peers = new ArrayList<>();
+            final List<DeviceScanner.TsPeer> peers = new ArrayList<>();
             String error = null;
             if (!apiKey.isEmpty()) {
                 try {
-                    peers.addAll(fetchTailnetDevices(apiKey));
+                    peers.addAll(DeviceScanner.fetchTailnetDevices(apiKey));
                 } catch (Exception e) {
                     error = "读取 Tailscale 设备列表失败：" + e.getMessage();
                 }
             }
             // 去掉本机自己；再把历史记录里的 Tailscale 地址补进来（没有密钥时靠这个）
             Set<String> seen = new HashSet<>(localIps);
-            List<TsPeer> unique = new ArrayList<>();
-            for (TsPeer p : peers) {
+            List<DeviceScanner.TsPeer> unique = new ArrayList<>();
+            for (DeviceScanner.TsPeer p : peers) {
                 if (seen.add(p.ip)) unique.add(p);
             }
             for (String h : getHistory()) {
                 String host = hostOf(h);
-                if (isTailscaleIp(host) && seen.add(host)) {
-                    unique.add(new TsPeer(historyDisplayName(h), host, ""));
+                if (DeviceScanner.isTailscaleIp(host) && seen.add(host)) {
+                    unique.add(new DeviceScanner.TsPeer(historyDisplayName(h), host, ""));
                 }
             }
-            if (vpnUp) probePeers(unique);
+            if (vpnUp) DeviceScanner.probePeers(unique);
             final String finalError = error;
             runOnUiThread(() -> showTailscaleResults(target, panel, unique, vpnUp,
                     apiKey.isEmpty(), finalError));
@@ -4147,7 +3998,7 @@ public class MultiActivity extends Activity {
     }
 
     private void showTailscaleResults(final EditText target, final LinearLayout panel,
-                                      List<TsPeer> peers, boolean vpnUp, boolean noKey, String error) {
+                                      List<DeviceScanner.TsPeer> peers, boolean vpnUp, boolean noKey, String error) {
         if (isFinishing()) return;
         panel.removeAllViews();
         panel.setVisibility(View.VISIBLE);
@@ -4162,9 +4013,9 @@ public class MultiActivity extends Activity {
             addPanelNote(panel, "还没有设置 Tailscale 密钥，目前只检查了历史记录里的 Tailscale 设备。"
                     + "点右上角“设置密钥”，就能列出整个 tailnet 里的设备。", COLOR_MUTED);
         }
-        List<TsPeer> open = new ArrayList<>();
+        List<DeviceScanner.TsPeer> open = new ArrayList<>();
         List<String> closed = new ArrayList<>();
-        for (TsPeer p : peers) {
+        for (DeviceScanner.TsPeer p : peers) {
             if (p.open) open.add(p);
             else closed.add(TextUtils.isEmpty(p.name) ? p.ip : p.name);
         }
@@ -4172,7 +4023,7 @@ public class MultiActivity extends Activity {
             addPanelNote(panel, "没有发现开放 ADB " + ADB_PORT + " 端口的 Tailscale 设备。", COLOR_MUTED);
         } else {
             addPanelNote(panel, "发现 " + open.size() + " 台 Tailscale 设备，点击填入地址", COLOR_MUTED);
-            for (TsPeer p : open) {
+            for (DeviceScanner.TsPeer p : open) {
                 final String address = p.ip + ":" + ADB_PORT;
                 String name = TextUtils.isEmpty(p.name) ? "Tailscale 设备" : p.name;
                 TextView item = inlineChoice(name + "    " + address, v -> {
@@ -4221,20 +4072,6 @@ public class MultiActivity extends Activity {
         });
     }
 
-    private static class LanDevice {
-        final String address;
-        final String name;
-
-        LanDevice(String address, String name) {
-            this.address = address;
-            this.name = name;
-        }
-    }
-
-    /**
-     * 扫描当前设备所在的 IPv4 局域网，查找开放 ADB TCP 端口 5555 的设备。
-     * 先并发探测端口，再逐个通过 adb connect 读取设备型号，避免同时启动大量 adb 命令。
-     */
     /** 创建添加手机弹窗内的独立分区，标题固定显示，内容可单独展开。 */
     private LinearLayout createAddDeviceSection(String title) {
         LinearLayout section = new LinearLayout(this);
@@ -4320,29 +4157,7 @@ public class MultiActivity extends Activity {
     private void scanLanDevices(final EditText target, final LinearLayout panel) {
         setInlinePanelMessage(panel, "正在扫描…请稍候");
         final Thread scanThread = new Thread(() -> {
-            final List<String> candidates = findAdbHosts();
-            final List<LanDevice> found = new ArrayList<>();
-            for (String host : candidates) {
-                try {
-                    String endpoint = host + ":5555";
-                    String connect = AdbHelper.adbCmd(App.mContext, "connect", endpoint);
-                    if (connect == null || !(connect.contains("connected to")
-                            || connect.contains("already connected"))) {
-                        continue;
-                    }
-                    String model = firstLine(AdbHelper.adbCmd(App.mContext, "-s", endpoint,
-                            "shell", "getprop", "ro.product.model"));
-                    String deviceName = firstLine(AdbHelper.adbCmd(App.mContext, "-s", endpoint,
-                            "shell", "settings", "get", "global", "device_name"));
-                    if (TextUtils.isEmpty(deviceName) || "null".equalsIgnoreCase(deviceName)) {
-                        deviceName = model;
-                    }
-                    if (TextUtils.isEmpty(deviceName)) deviceName = "Android 设备";
-                    found.add(new LanDevice(endpoint, deviceName));
-                } catch (Exception e) {
-                    Log.d(TAG, "LAN ADB probe failed for " + host + ": " + e.getMessage());
-                }
-            }
+            final List<DeviceScanner.LanDevice> found = DeviceScanner.scanLan();
             runOnUiThread(() -> {
                 if (isFinishing()) return;
                 panel.removeAllViews();
@@ -4358,7 +4173,7 @@ public class MultiActivity extends Activity {
                 summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
                 summary.setPadding(dp(2), 0, dp(2), dp(4));
                 panel.addView(summary);
-                for (LanDevice device : found) {
+                for (DeviceScanner.LanDevice device : found) {
                     final String address = device.address;
                     TextView item = inlineChoice(device.name + "    " + device.address, v -> {
                         target.setText(address);
@@ -4370,75 +4185,6 @@ public class MultiActivity extends Activity {
             });
         }, "lan-adb-scan");
         scanThread.start();
-    }
-
-    /** 返回当前设备所在子网中开放 TCP/5555 的 IPv4 地址。 */
-    private List<String> findAdbHosts() {
-        final Set<String> hosts = new LinkedHashSet<>();
-        final List<String> addresses = new ArrayList<>();
-        try {
-            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            while (interfaces != null && interfaces.hasMoreElements()) {
-                NetworkInterface network = interfaces.nextElement();
-                try {
-                    if (!network.isUp() || network.isLoopback()) continue;
-                } catch (Exception ignored) {
-                    continue;
-                }
-                for (InterfaceAddress item : network.getInterfaceAddresses()) {
-                    InetAddress inet = item.getAddress();
-                    if (!(inet instanceof Inet4Address) || inet.isLoopbackAddress()
-                            || inet.isLinkLocalAddress()) continue;
-                    int prefix = item.getNetworkPrefixLength();
-                    if (prefix < 16 || prefix > 30) continue;
-                    byte[] raw = inet.getAddress();
-                    int ip = ((raw[0] & 0xff) << 24) | ((raw[1] & 0xff) << 16)
-                            | ((raw[2] & 0xff) << 8) | (raw[3] & 0xff);
-                    int mask = (int) (0xffffffffL << (32 - prefix));
-                    int networkAddress = ip & mask;
-                    int broadcast = networkAddress | ~mask;
-                    long count = (broadcast & 0xffffffffL) - (networkAddress & 0xffffffffL) - 1L;
-                    // 避免误扫过大的企业网段；常见 /24 Wi-Fi 网段会完整扫描。
-                    if (count > 2046) continue;
-                    for (int offset = 1; offset <= count; offset++) {
-                        int value = networkAddress + offset;
-                        String host = ((value >>> 24) & 0xff) + "." + ((value >>> 16) & 0xff)
-                                + "." + ((value >>> 8) & 0xff) + "." + (value & 0xff);
-                        if (!host.equals(inet.getHostAddress())) addresses.add(host);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Cannot enumerate LAN interfaces", e);
-        }
-
-        ExecutorService pool = Executors.newFixedThreadPool(32);
-        try {
-            List<Future<String>> tasks = new ArrayList<>();
-            for (String host : addresses) {
-                tasks.add(pool.submit(() -> {
-                    if (Thread.currentThread().isInterrupted()) return null;
-                    try (Socket socket = new Socket()) {
-                        socket.connect(new InetSocketAddress(host, 5555), 300);
-                        return host;
-                    } catch (Exception ignored) {
-                        return null;
-                    }
-                }));
-            }
-            for (Future<String> task : tasks) {
-                if (Thread.currentThread().isInterrupted()) break;
-                try {
-                    String host = task.get(10, TimeUnit.SECONDS);
-                    if (!TextUtils.isEmpty(host)) hosts.add(host);
-                } catch (Exception ignored) {
-                    task.cancel(true);
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-        return new ArrayList<>(hosts);
     }
 
     // ---- 连接过的手机（历史记录）
