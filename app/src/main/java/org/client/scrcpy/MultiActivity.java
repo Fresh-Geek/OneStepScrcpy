@@ -133,15 +133,15 @@ public class MultiActivity extends Activity {
     private static final long INFO_REFRESH_MS = 30_000;
 
     // Smartisan-inspired warm material palette: ivory, graphite, stone and signature red.
-    private static final int COLOR_BG = 0xFFF4F4F5;
+    private static final int COLOR_BG = 0xFFF2F2F7;
     private static final int COLOR_CARD = 0xFFFFFFFF;
     private static final int COLOR_BUTTON = 0xFFF4F4F5;
     private static final int COLOR_FOCUS = 0xFF18181B;
     private static final int COLOR_THUMB = 0xFFFFFFFF;
     private static final int COLOR_EMPTY = 0x99FFFFFF;
-    private static final int COLOR_INK = 0xFF18181B;
-    private static final int COLOR_MUTED = 0xFF71717A;
-    private static final int COLOR_LINE = 0xFFE4E4E7;
+    private static final int COLOR_INK = 0xFF1C1C1E;
+    private static final int COLOR_MUTED = 0xFF6C6C70;
+    private static final int COLOR_LINE = 0xFFE5E5EA;
 
     private static final String PREFS = "multi_prefs";
     // 屏幕又高又窄、比例接近手机时，用"窗口严格按手机比例排"的布局；
@@ -168,6 +168,7 @@ public class MultiActivity extends Activity {
             {"tv.danmaku.bili", "哔哩哔哩"},
             {"com.tencent.mm", "微信"},
             {"com.tencent.mobileqq", "QQ"},
+            {"com.twitter.android", "X"},
             {"com.autonavi.minimap", "高德地图"},
             {"com.baidu.BaiduMap", "百度地图"},
             {"com.qiyi.video", "爱奇艺"},
@@ -308,7 +309,7 @@ public class MultiActivity extends Activity {
             paint.setColor(ink);
             if (hasLabel) {
                 labelPaint.setColor(active ? COLOR_FOCUS : COLOR_INK);
-                labelPaint.setTextSize(density * 10.5f);
+                labelPaint.setTextSize(density * 11f);
                 canvas.drawText(label, cx, h - h * 0.12f, labelPaint);
             }
             switch (type) {
@@ -789,7 +790,7 @@ public class MultiActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         // 整体背景：浅蓝渐变，卡片是半透明的白色玻璃质感
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFFAFAFA, 0xFFF4F4F5, 0xFFF4F4F5}));
+                new int[]{COLOR_BG, COLOR_BG}));
         root.setPadding(0, 0, 0, 0);
         // 自己处理系统栏留白：手势导航时底部只有一条很细的横条，让窗口往下多伸一点，不浪费这块空间
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -865,7 +866,7 @@ public class MultiActivity extends Activity {
         card.setBackground(glassBg(16));
         card.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         card.setClipToOutline(true);
-        card.setElevation(dp(1));
+        card.setElevation(0);
         infoFront = new LinearLayout(this);
         infoFront.setOrientation(LinearLayout.VERTICAL);
         infoFront.setGravity(Gravity.CENTER_VERTICAL);
@@ -917,7 +918,7 @@ public class MultiActivity extends Activity {
         bar.setPadding(dp(4), dp(3), dp(4), dp(3));
         bar.setBackground(glassBg(16));
         bar.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
-        bar.setElevation(dp(1));
+        bar.setElevation(0);
         HorizontalScrollView keyScroll = new HorizontalScrollView(this);
         toolScroll = keyScroll;
         keyScroll.setHorizontalScrollBarEnabled(false);
@@ -965,7 +966,7 @@ public class MultiActivity extends Activity {
         scroll.setBackground(glassBg(16));
         scroll.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         scroll.setClipToOutline(true);
-        scroll.setElevation(dp(1));
+        scroll.setElevation(0);
         front.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(84)));
 
@@ -976,7 +977,7 @@ public class MultiActivity extends Activity {
         infoBack.setPadding(dp(10), dp(8), dp(10), dp(7));
         infoBack.setBackground(glassBg(16));
         infoBack.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
-        infoBack.setElevation(dp(1));
+        infoBack.setElevation(0);
         infoBack.setTranslationX(0);
         infoBack.setAlpha(1f);
         infoBack.setVisibility(View.GONE);
@@ -1044,12 +1045,11 @@ public class MultiActivity extends Activity {
         return lp;
     }
 
-    /** 半透明白色“玻璃”卡片：圆角 + 白色描边，叠在浅蓝背景上。 */
+    /** 纯白分组卡片：靠与浅灰背景的色差分层，不加描边。 */
     private GradientDrawable glassBg(int radiusDp) {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFFFFFFFF, 0xFFFFFFFF});
         g.setCornerRadius(dp(radiusDp));
-        g.setStroke(dp(1), 0xFFE4E4E7);
         return g;
     }
 
@@ -2894,10 +2894,9 @@ public class MultiActivity extends Activity {
                     new int[]{0xFFFFFFFF, 0xFFFAFAFA});
             iconBg.setStroke(dp(1), 0xFFD4D4D8, dp(4), dp(3));
         } else {
-            // 还没拿到真实图标时：蓝色底板加应用名首字
+            // 还没拿到真实图标时：灰色底板加应用名首字
             iconBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xFF3F3F46, 0xFF18181B});
-            iconBg.setStroke(dp(1), 0xFF18181B);
+                    new int[]{COLOR_MUTED, COLOR_MUTED});
         }
         iconBg.setCornerRadius(dp(16));
         iconBox.setBackground(iconBg);
@@ -2936,7 +2935,7 @@ public class MultiActivity extends Activity {
         TextView name = new TextView(this);
         name.setText(label);
         name.setTextColor(0xFF3F3F46);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         name.setSingleLine(true);
         name.setGravity(Gravity.CENTER);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
