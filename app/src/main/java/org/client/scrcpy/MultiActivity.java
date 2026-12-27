@@ -4671,7 +4671,7 @@ public class MultiActivity extends Activity {
     private void showMainMenu() {
         final Slot f = slots[focusIndex];
         if (!f.active) {
-            toast("先点窗口里的 + 添加一台手机");
+            showMenuDialog("设置", new String[]{"单设备连接设置"}, which -> openSingleDevicePage());
             return;
         }
         if (f.isApp) {
@@ -4686,7 +4686,7 @@ public class MultiActivity extends Activity {
         }
         showMenuDialog("设置", new String[]{"修改主窗口设备名称", "编辑主窗口手机的常用应用",
                 "重新连接主窗口手机", "移除主窗口手机", "重新连接全部手机",
-                "复制运行日志（反馈问题用）"}, which -> {
+                "复制运行日志（反馈问题用）", "单设备连接设置"}, which -> {
             switch (which) {
                 case 0:
                     editSlotName(f);
@@ -4703,11 +4703,18 @@ public class MultiActivity extends Activity {
                 case 4:
                     for (Slot other : slots) reconnect(other);
                     break;
+                case 6:
+                    openSingleDevicePage();
+                    break;
                 default:
                     copyRuntimeLog();
                     break;
             }
         });
+    }
+
+    private void openSingleDevicePage() {
+        startActivity(new android.content.Intent(this, MainActivity.class));
     }
 
     // ------------------------------------------------------------- 连接逻辑
