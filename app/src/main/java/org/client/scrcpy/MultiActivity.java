@@ -9,16 +9,10 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
-import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Outline;
-import android.graphics.drawable.AdaptiveIconDrawable;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
@@ -42,7 +36,6 @@ import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -88,7 +81,6 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.Iterator;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -163,8 +155,6 @@ public class MultiActivity extends Activity {
     private static final long LOCATION_REFRESH_MS = 90_000;
 
     // 应用图标：失败后至少隔这么久才会重试；太大的安装包不拉（流量和时间都不划算）
-    private static final long ICON_RETRY_MS = 60_000;
-    private static final long MAX_ICON_APK_BYTES = 400L * 1024 * 1024;
     // ADB TCP 默认端口，局域网和 Tailscale 扫描都探测这个端口
     private static final int ADB_PORT = 5555;
 
@@ -714,11 +704,7 @@ public class MultiActivity extends Activity {
     private LinearLayout infoBack;
     private LinearLayout infoGrid;
     private boolean infoFlipped = false;
-    // 应用图标：内存缓存 + 磁盘缓存（getFilesDir()/app_icons），下次打开直接读磁盘，不用等 ADB 连接
-    private final Map<String, Bitmap> appIconCache = new HashMap<>();
-    private final Set<String> appIconLoading = new HashSet<>();
-    private final Map<String, Long> appIconFailedAt = new HashMap<>();
-    private final ExecutorService iconExecutor = Executors.newSingleThreadExecutor();
+    private final AppIconLoader iconLoader = new AppIconLoader(this);
     private String iconCheckedSerial = null;
     private LinearLayout toolBar;
     private HorizontalScrollView appsScroll;
@@ -791,7 +777,7 @@ public class MultiActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         getWindow().getDecorView().removeCallbacks(statusTicker);
-        iconExecutor.shutdownNow();
+        iconLoader.shutdown();
         stopAll();
     }
 
@@ -2113,15 +2099,7 @@ public class MultiActivity extends Activity {
         if (fs.active && fs.serial != null && isConnected(fs)) {
             if (!fs.serial.equals(iconCheckedSerial)) {
                 iconCheckedSerial = fs.serial;
-                synchronized (appIconCache) {
-                    String prefix = fs.serial + "|";
-                    Iterator<String> it = appIconFailedAt.keySet().iterator();
-                    while (it.hasNext()) {
-                        if (it.next().startsWith(prefix)) {
-                            it.remove();
-                        }
-                    }
-                }
+                iconLoader.retryFailed(fs.serial);
                 refreshApps();
             }
         } else {
@@ -2995,171 +2973,19 @@ public class MultiActivity extends Activity {
         return fallback;
     }
 
-    /** 图标保存在 getFilesDir()/app_icons/<手机序列号>/<包名>.png，应用重启后依然在。 */
-    private File iconFile(String serial, String pkg) {
-        File dir = new File(getFilesDir(), "app_icons");
-        String safe = serial.replaceAll("[^A-Za-z0-9._-]", "_");
-        return new File(new File(dir, safe), pkg + ".png");
-    }
-
-    /** 同步读取本地已保存的图标（很小的 PNG，读取很快）；没有就返回 null。 */
-    private Drawable loadSavedIcon(String serial, String pkg) {
-        String key = serial + "|" + pkg;
-        Bitmap bmp;
-        synchronized (appIconCache) {
-            bmp = appIconCache.get(key);
-        }
-        if (bmp == null) {
-            File f = iconFile(serial, pkg);
-            if (!f.exists()) {
-                return null;
-            }
-            bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
-            if (bmp == null) {
-                return null;
-            }
-            synchronized (appIconCache) {
-                appIconCache.put(key, bmp);
-            }
-        }
-        return new BitmapDrawable(getResources(), bmp);
-    }
-
-    /**
-     * 显示某个应用的图标。
-     * 1. 本地已经保存过：立刻显示，不需要手机连着；
-     * 2. 没有保存过：只有手机已经连上时才去拉取（拉取失败 60 秒后才会再试）；
-     *    手机还没连上时什么都不做——等它连上后，状态刷新会重新调用这里。
-     */
+    /** 显示某个应用的图标：本地有就直接显示，没有且手机已连接才去拉取。 */
     private void requestRemoteAppIcon(final String serial, final String pkg, final ImageView target) {
         if (serial == null || pkg == null) return;
-        Drawable saved = loadSavedIcon(serial, pkg);
+        Drawable saved = iconLoader.loadSaved(serial, pkg);
         if (saved != null) {
             target.setImageDrawable(saved);
             return;
         }
         Slot owner = slotBySerial(serial);
         if (owner == null || !isConnected(owner)) return;
-
-        final String key = serial + "|" + pkg;
-        synchronized (appIconCache) {
-            Long failed = appIconFailedAt.get(key);
-            if (failed != null && SystemClock.elapsedRealtime() - failed < ICON_RETRY_MS) return;
-            if (!appIconLoading.add(key)) return;
-        }
-        iconExecutor.execute(() -> {
-            boolean ok = false;
-            try {
-                ok = fetchAndSaveIcon(serial, pkg);
-            } catch (Throwable t) {
-                Log.w(TAG, "Unable to load remote icon for " + pkg + ": " + t);
-            }
-            synchronized (appIconCache) {
-                appIconLoading.remove(key);
-                if (!ok) appIconFailedAt.put(key, SystemClock.elapsedRealtime());
-            }
-            if (ok) {
-                runOnUiThread(() -> {
-                    if (!isFinishing()) refreshApps();
-                });
-            }
-        });
-    }
-
-    /** 通过 ADB 把应用的 base.apk 拉到缓存，解析出图标存成 PNG，随后删除 APK。 */
-    private boolean fetchAndSaveIcon(String serial, String pkg) {
-        String paths = AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "pm", "path", pkg);
-        String remote = null;
-        if (paths != null) {
-            for (String line : paths.split("\\r?\\n")) {
-                String t = line.trim();
-                if (!t.startsWith("package:")) continue;
-                String p = t.substring(8).trim();
-                // 分包安装时有好几个 apk，图标在 base.apk 里
-                if (remote == null || p.endsWith("/base.apk")) remote = p;
-            }
-        }
-        if (remote == null) return false;
-
-        String sizeText = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial,
-                "shell", "stat", "-c", "%s", remote));
-        try {
-            if (Long.parseLong(sizeText.trim()) > MAX_ICON_APK_BYTES) return false;
-        } catch (NumberFormatException ignored) {
-            // 读不到大小就照常拉取
-        }
-
-        File dir = new File(getCacheDir(), "remote_app_icons");
-        if (!dir.exists()) dir.mkdirs();
-        File apk = new File(dir, Integer.toHexString((serial + "|" + pkg).hashCode()) + ".apk");
-        try {
-            apk.delete();
-            AdbHelper.adbCmd(App.mContext, "-s", serial, "pull", remote, apk.getAbsolutePath());
-            if (!apk.exists() || apk.length() == 0) return false;
-            Bitmap bmp = renderApkIcon(apk.getAbsolutePath());
-            if (bmp == null) return false;
-            File out = iconFile(serial, pkg);
-            File parent = out.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
-            }
-            return true;
-        } catch (IOException e) {
-            Log.w(TAG, "Cannot save icon for " + pkg + ": " + e);
-            return false;
-        } finally {
-            apk.delete();
-        }
-    }
-
-    /** 直接从 APK 文件里读出图标（尽量取高密度版本），渲染成 192×192 的位图。 */
-    private Bitmap renderApkIcon(String apkPath) {
-        PackageManager pm = getPackageManager();
-        PackageInfo pi = pm.getPackageArchiveInfo(apkPath, 0);
-        if (pi == null || pi.applicationInfo == null) return null;
-        ApplicationInfo ai = pi.applicationInfo;
-        ai.sourceDir = apkPath;
-        ai.publicSourceDir = apkPath;
-        Drawable d = null;
-        try {
-            Resources res = pm.getResourcesForApplication(ai);
-            if (ai.icon != 0) {
-                d = res.getDrawableForDensity(ai.icon, DisplayMetrics.DENSITY_XXXHIGH, null);
-            }
-        } catch (Exception ignored) {
-            // 退回到下面的默认方式
-        }
-        if (d == null) d = ai.loadIcon(pm);
-        return drawableToIconBitmap(d, 192);
-    }
-
-    private Bitmap drawableToIconBitmap(Drawable d, int size) {
-        if (d == null) return null;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && d instanceof AdaptiveIconDrawable) {
-            // 自适应图标：把背景层和前景层铺满后取中间可见的那部分，圆角由界面统一裁切
-            AdaptiveIconDrawable ad = (AdaptiveIconDrawable) d;
-            int full = Math.round(size * 108f / 72f);
-            Bitmap big = Bitmap.createBitmap(full, full, Bitmap.Config.ARGB_8888);
-            Canvas bc = new Canvas(big);
-            Drawable bg = ad.getBackground();
-            Drawable fg = ad.getForeground();
-            if (bg != null) {
-                bg.setBounds(0, 0, full, full);
-                bg.draw(bc);
-            }
-            if (fg != null) {
-                fg.setBounds(0, 0, full, full);
-                fg.draw(bc);
-            }
-            int off = (full - size) / 2;
-            return Bitmap.createBitmap(big, off, off, size, size);
-        }
-        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(b);
-        d.setBounds(0, 0, size, size);
-        d.draw(c);
-        return b;
+        iconLoader.fetch(serial, pkg, () -> runOnUiThread(() -> {
+            if (!isFinishing()) refreshApps();
+        }));
     }
 
     /** 在主窗口手机上打开某个应用。 */
