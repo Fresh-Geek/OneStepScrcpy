@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.ContentValues;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.content.pm.ApplicationInfo;
@@ -73,6 +75,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -164,6 +168,9 @@ public class MultiActivity extends Activity {
     private static final int COLOR_LINE = 0xFFD3E0F3;
 
     private static final String PREFS = "multi_prefs";
+    // 屏幕又高又窄、比例接近手机时，用"窗口严格按手机比例排"的布局；
+    // 如果这样排下来左右空出的边超过屏幕宽度的这个比例，就改用"窗口横向铺满"的布局
+    private static final float RATIO_LAYOUT_MAX_SIDE_MARGIN = 0.075f;
     // 超过这个时间还没连上，就显示“已断开或失败”，不再一直转圈
     private static final long CONNECT_TIMEOUT_MS = 40_000;
     // 应用独立窗口：被控手机上每个窗口的 server 监听端口 = 这个值 + 窗口编号
@@ -680,6 +687,9 @@ public class MultiActivity extends Activity {
         volatile String statCoords = "";
         volatile long locTime = 0;
         volatile long connectStart = 0;
+        // Android 版本（API 级别），0 表示还不知道；以及这台手机是否已确认不能用小窗打开应用
+        volatile int sdkInt = 0;
+        volatile boolean noAppWindow = false;
         volatile boolean locLoading = false;
         // 应用窗口：在被控手机的虚拟屏幕上运行某个应用，作为独立的小窗口显示（不占用手机本身的屏幕）
         boolean isApp = false;
@@ -782,6 +792,7 @@ public class MultiActivity extends Activity {
         ensureInHistory(prefs.getString("last_addr", "").trim());
         appInWindow = prefs.getBoolean("app_in_window", false);
         focusIndex = firstActiveIndex();
+        setupSystemBars();
         setContentView(buildUi());
         updateModeButton();
         refreshTopBar();
@@ -807,7 +818,23 @@ public class MultiActivity extends Activity {
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFFEEF5FF, 0xFFDCEAFE, 0xFFC9DEFB}));
         root.setPadding(dp(3), dp(2), dp(3), dp(2));
-        root.setFitsSystemWindows(true);
+        // 自己处理系统栏留白：手势导航时底部只有一条很细的横条，让窗口往下多伸一点，不浪费这块空间
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int left = insets.getSystemWindowInsetLeft();
+            int topInset = insets.getSystemWindowInsetTop();
+            int right = insets.getSystemWindowInsetRight();
+            int bottom = insets.getSystemWindowInsetBottom();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
+                left = Math.max(left, insets.getDisplayCutout().getSafeInsetLeft());
+                right = Math.max(right, insets.getDisplayCutout().getSafeInsetRight());
+                topInset = Math.max(topInset, insets.getDisplayCutout().getSafeInsetTop());
+            }
+            if (bottom > 0 && bottom <= dp(32)) {
+                bottom = Math.max(0, bottom - dp(10));
+            }
+            v.setPadding(left, topInset, right, bottom);
+            return insets;
+        });
 
         // 顶部三行作为一个整体翻转：正面是信息栏、工具栏和常用应用，背面是完整设备信息。
         FrameLayout top = new FrameLayout(this) {
@@ -1500,6 +1527,62 @@ public class MultiActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    /**
+     * 把本应用最近的运行日志（含被控端程序传回来的信息）复制到剪贴板，
+     * 在主控手机上出现连接、黑屏等问题时，不用接电脑也能把日志发给我。
+     */
+    private void copyRuntimeLog() {
+        toast("正在整理运行日志…");
+        new Thread(() -> {
+            StringBuilder sb = new StringBuilder();
+            sb.append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                    .append("  Android ").append(Build.VERSION.RELEASE)
+                    .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+            for (Slot slot : slots) {
+                if (slot.active) {
+                    sb.append("窗口").append(slot.index + 1).append(": ").append(slot.addr)
+                            .append(slot.isApp ? " [应用 " + slot.appPkg + "]" : "")
+                            .append(" state=").append(slot.state)
+                            .append(" android=").append(slot.sdkInt).append('\n');
+                }
+            }
+            sb.append("----\n");
+            int lines = 0;
+            Process p = null;
+            try {
+                p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-t", "4000"});
+                try (BufferedReader r = new BufferedReader(
+                        new InputStreamReader(p.getInputStream(), "UTF-8"))) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        boolean wanted = line.contains("Scrcpy") || line.contains("AndroidRuntime")
+                                || line.contains("System.err") || line.contains("MediaCodec")
+                                || line.contains("ACodec") || line.contains("CCodec");
+                        if (wanted && !line.contains("avc:")) {
+                            sb.append(line).append('\n');
+                            lines++;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                sb.append("读取日志失败: ").append(e).append('\n');
+            } finally {
+                if (p != null) p.destroy();
+            }
+            String text = sb.length() > 70000 ? sb.substring(sb.length() - 70000) : sb.toString();
+            final int count = lines;
+            runOnUiThread(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("OneStep log", text));
+                    toast("运行日志已复制（" + count + " 行），可以直接粘贴发送");
+                } else {
+                    toast("无法访问剪贴板");
+                }
+            });
+        }, "copy-log").start();
+    }
+
     private void toast(String msg) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
@@ -1584,6 +1667,34 @@ public class MultiActivity extends Activity {
         return m;
     }
 
+    /**
+     * 让界面延伸到状态栏和导航栏后面（沉浸式），背景渐变铺满整个屏幕。
+     * Android 15 以下系统默认会把状态栏涂成主题色、导航栏涂成黑色，看起来像被截掉一块，所以要自己处理。
+     */
+    @SuppressWarnings("deprecation")
+    private void setupSystemBars() {
+        Window window = getWindow();
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // 刘海屏：画面延伸到刘海所在的区域
+            window.getAttributes().layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
+        }
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        // 背景是浅色，状态栏和导航栏的图标要用深色
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        window.getDecorView().setSystemUiVisibility(flags);
+    }
+
     private int innerHeight() {
         return rootView.getHeight() - rootView.getPaddingTop() - rootView.getPaddingBottom();
     }
@@ -1615,33 +1726,85 @@ public class MultiActivity extends Activity {
         }
         lastInnerH = rh;
 
-        // 上半部分三行的最小高度（竖屏 / 横屏）
-        float f = rw > rh ? 0.62f : 1f;
-        int cardMin = dp(Math.round(TOP_CARD_MIN_DP * f));
-        int barMin = dp(Math.round(TOP_BAR_MIN_DP * f));
-        int appsMin = dp(Math.round(TOP_APPS_MIN_DP * f));
-        int overhead = dp(16); // 上下内边距 8dp + 行间距 8dp
-        int minTop = cardMin + barMin + appsMin + overhead;
-
         Slot focus = slots[focusIndex];
-        int padF = dp(2);
-        int padT = dp(1);
-        int gap = dp(3);
         int handleH = dp(HANDLE_HEIGHT_DP);
+        int overhead = dp(16); // 上下内边距 8dp + 行间距 8dp
 
-        // 窗口格子永远按固定的竖屏比例算，不随被控手机的横竖屏变化
-        double am = CELL_ASPECT;
-        double at = CELL_ASPECT;
+        // ---- 布局 A：窗口严格按手机竖屏比例排，整块左右居中（K40S、S26U 这类又高又窄的屏幕）
+        int padFA = dp(2);
+        int padTA = dp(1);
+        int gapA = dp(3);
+        float fA = rw > rh ? 0.62f : 1f;
+        int minTopA = dp(Math.round(TOP_CARD_MIN_DP * fA)) + dp(Math.round(TOP_BAR_MIN_DP * fA))
+                + dp(Math.round(TOP_APPS_MIN_DP * fA)) + overhead;
+        double aCoef = CELL_ASPECT + CELL_ASPECT / 3.0;
+        double bCoef = -CELL_ASPECT * (handleH + 2 * padFA) + 2 * padFA + gapA
+                - CELL_ASPECT * 2 * padTA + 2 * padTA;
+        int hcA = Math.min((int) Math.floor((rw - bCoef) / aCoef), rh - minTopA);
+        hcA = Math.max(dp(180), (hcA / 3) * 3);
+        int mainWA = (int) Math.round(CELL_ASPECT * (hcA - handleH - 2 * padFA) + 2 * padFA);
+        int colWA = (int) Math.round(CELL_ASPECT * (hcA / 3.0 - 2 * padTA) + 2 * padTA);
+        int groupWA = mainWA + gapA + colWA;
+        float sideMargin = (rw - groupWA) / 2f / rw;
+        // 横屏、或这样排下来两边空得太多（屏幕偏矮，比如小米 8 SE）：改用布局 B
+        boolean ratioLayout = rw <= rh && sideMargin <= RATIO_LAYOUT_MAX_SIDE_MARGIN;
 
-        // 总宽度 = 主窗口宽 + 间隙 + 小窗口列宽，写成关于 Hc 的一次函数后解出 Hc
-        double a = am + at / 3.0;
-        double b = -am * (handleH + 2 * padF) + 2 * padF + gap - at * 2 * padT + 2 * padT;
-        int hcByWidth = (int) Math.floor((rw - b) / a);
-        int hcByHeight = rh - minTop;
-        int hc = Math.min(hcByWidth, hcByHeight);
-        hc = Math.max(dp(180), hc);
-        hc = (hc / 3) * 3; // 3 个小窗口正好均分
-        int top = Math.max(minTop, rh - hc);
+        int cardMin;
+        int barMin;
+        int appsMin;
+        int minTop;
+        int top;
+        int hc;
+        int mainCellW;
+        int colW;
+        int mx;
+        int tx;
+        if (ratioLayout) {
+            cardMin = dp(Math.round(TOP_CARD_MIN_DP * fA));
+            barMin = dp(Math.round(TOP_BAR_MIN_DP * fA));
+            appsMin = dp(Math.round(TOP_APPS_MIN_DP * fA));
+            minTop = minTopA;
+            hc = hcA;
+            top = Math.max(minTop, rh - hc);
+            mainCellW = mainWA;
+            colW = colWA;
+            int x0 = Math.max(0, (rw - groupWA) / 2);
+            if (thumbOnRight) {
+                mx = x0;
+                tx = x0 + mainCellW + gapA;
+            } else {
+                tx = x0;
+                mx = x0 + colW + gapA;
+            }
+        } else {
+            // ---- 布局 B：窗口横向铺满整个屏幕宽度，手机画面在窗口里按比例缩放，多出来的部分是黑边
+            float heightScale = Math.max(0.74f, Math.min(1f, rh / (float) dp(840)));
+            float f = (rw > rh ? 0.62f : 1f) * heightScale;
+            cardMin = dp(Math.round(TOP_CARD_MIN_DP * f));
+            barMin = dp(Math.round(TOP_BAR_MIN_DP * f));
+            appsMin = dp(Math.round(TOP_APPS_MIN_DP * f));
+            minTop = cardMin + barMin + appsMin + overhead;
+            int margin = dp(8); // 和上半部分卡片的左右边距一致
+            int gap = dp(4);
+            // 上半部分占屏幕高度的约 28%（不少于最小高度），舞台占剩下的全部高度，底部不留白
+            top = Math.max(minTop, Math.round(rh * 0.28f));
+            top = Math.min(top, Math.max(minTop, rh - dp(200)));
+            hc = Math.max(dp(180), ((rh - top) / 3) * 3); // 3 个小窗口正好均分
+            top = Math.max(minTop, rh - hc);
+            // 小窗口列的宽度让每个小格子的宽高比接近手机竖屏，剩下的宽度全部给主窗口
+            int cellForWidth = hc / 3;
+            int availW = rw - 2 * margin - gap;
+            colW = Math.round(cellForWidth * 0.55f);
+            colW = Math.max(Math.round(availW * 0.20f), Math.min(Math.round(availW * 0.34f), colW));
+            mainCellW = availW - colW;
+            if (thumbOnRight) {
+                mx = margin;
+                tx = margin + mainCellW + gap;
+            } else {
+                tx = margin;
+                mx = margin + colW + gap;
+            }
+        }
 
         // 上半部分三行：在最小高度的基础上，按比例分配多出来的高度
         int rowsTotal = top - overhead;
@@ -1661,26 +1824,11 @@ public class MultiActivity extends Activity {
             refreshApps();
         }
 
-        // 主窗口格子、小窗口列的宽度，整块左右居中
-        int mainCellW = (int) Math.round(am * (hc - handleH - 2 * padF) + 2 * padF);
-        int colW = (int) Math.round(at * (hc / 3.0 - 2 * padT) + 2 * padT);
-        int groupW = mainCellW + gap + colW;
-        int x0 = Math.max(0, (rw - groupW) / 2);
-        int mx;
-        int tx;
-        if (thumbOnRight) {
-            mx = x0;
-            tx = x0 + mainCellW + gap;
-        } else {
-            tx = x0;
-            mx = x0 + colW + gap;
-        }
-
+        int cellH = hc / 3;
         place(focus, mx, 0, mainCellW, hc, true);
 
         // 侧边小窗口列：先放已经连接的手机，再放空窗口（点"+"添加）。
         // 一屏固定显示 3 个格子；超过 3 个时，用旁边的滚动条上下滚动，还能继续添加。
-        int cellH = hc / 3;
         columnSlots.clear();
         for (Slot other : slots) {
             if (other != focus && other.active && !other.isApp) columnSlots.add(other);
@@ -1882,9 +2030,12 @@ public class MultiActivity extends Activity {
                 Session stuck = slot.session;
                 slot.session = null;
                 if (stuck != null) stuck.stop();
-                toast(slot.isApp
-                        ? "应用窗口没有连上。请确认被控端程序已更新（重新编译并安装后再试）"
-                        : slotTitle(slot) + " 连接超时");
+                if (slot.isApp) {
+                    // 小窗一直连不上：不留一个黑屏窗口，关掉它并直接在手机上打开应用
+                    fallbackAppWindow(slot);
+                    continue;
+                }
+                toast(slotTitle(slot) + " 连接超时");
             }
             String state = stateText(slot);
             String statusLabel = slotTitle(slot) + "  ✎  ·  " + state;
@@ -2064,7 +2215,10 @@ public class MultiActivity extends Activity {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         tv.setSingleLine(true);
-        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tv.setHorizontallyScrolling(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        tv.setMarqueeRepeatLimit(-1);
+        tv.setSelected(true);
         tv.setGravity(Gravity.CENTER_VERTICAL);
         tv.setPadding(dp(4), 0, dp(2), 0);
         return tv;
@@ -2111,8 +2265,12 @@ public class MultiActivity extends Activity {
         return TextUtils.isEmpty(value) ? "--" : value;
     }
 
+    private static void setTextIfChanged(TextView tv, CharSequence text) {
+        if (!TextUtils.equals(tv.getText(), text)) tv.setText(text);
+    }
+
     private void updateStatsRow(Slot info) {
-        statBatteryTv.setText(orDash(info.statBattery));
+        setTextIfChanged(statBatteryTv, orDash(info.statBattery));
         float level = 1f;
         try {
             level = Integer.parseInt(info.statBattery.replaceAll("[^0-9]", "")) / 100f;
@@ -2121,14 +2279,14 @@ public class MultiActivity extends Activity {
         }
         int color = level <= 0.2f ? 0xFFFF453A : (level <= 0.4f ? 0xFFFF9F0A : 0xFF34C759);
         statBatteryIcon.setLevel(level, color);
-        statRamTv.setText(orDash(info.statRam));
-        statStorageTv.setText(orDash(info.statStorage));
+        setTextIfChanged(statRamTv, orDash(info.statRam));
+        setTextIfChanged(statStorageTv, orDash(info.statStorage));
         String loc = info.statLocation;
         if (TextUtils.isEmpty(loc)) loc = "--";
         else if (loc.contains("已关闭")) loc = "已关闭";
         else if (loc.contains("暂无")) loc = "暂无";
         else if (loc.contains("°")) loc = "已定位";
-        statLocTv.setText(loc);
+        setTextIfChanged(statLocTv, loc);
     }
 
     private void updatePageDots(boolean details) {
@@ -2200,11 +2358,19 @@ public class MultiActivity extends Activity {
         return list;
     }
 
+    // 上一次显示的内容；内容没变就不重建格子，否则滚动字幕每秒都会被打断重来
+    private String lastInfoSignature = null;
+
     private void refreshInfoGrid(Slot slot) {
         if (infoGrid == null) return;
+        List<String[]> items = composeInfoItems(slot);
+        StringBuilder sig = new StringBuilder(slot.active ? "1" : "0");
+        for (String[] row : items) sig.append('\u0001').append(row[0]).append('\u0002').append(row[1]);
+        String signature = sig.toString();
+        if (signature.equals(lastInfoSignature) && infoGrid.getChildCount() > 0) return;
+        lastInfoSignature = signature;
         infoGrid.removeAllViews();
         infoCellIndex = 0;
-        List<String[]> items = composeInfoItems(slot);
         if (items.isEmpty()) {
             addInfoGridCellRow("状态", slot.active ? "正在读取设备参数…" : "请先添加一台手机", "提示", "左滑查看详细信息");
             return;
@@ -2254,8 +2420,12 @@ public class MultiActivity extends Activity {
         val.setTextColor(COLOR_INK);
         val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         val.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        // 放不下的内容横向滚动显示（跑马灯），放得下的保持不动
         val.setSingleLine(true);
-        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        val.setHorizontallyScrolling(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        val.setMarqueeRepeatLimit(-1);
+        val.setSelected(true);
         cell.addView(key);
         cell.addView(val);
         return cell;
@@ -2273,6 +2443,11 @@ public class MultiActivity extends Activity {
                 String manufacturer = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.manufacturer"));
                 String release = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.build.version.release"));
                 String sdk = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.build.version.sdk"));
+                try {
+                    slot.sdkInt = Integer.parseInt(sdk.trim());
+                } catch (NumberFormatException ignored) {
+                    // 读不到就保持未知
+                }
                 String abi = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.cpu.abi"));
                 String device = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.device"));
                 String resolution = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "wm", "size"));
@@ -2963,8 +3138,48 @@ public class MultiActivity extends Activity {
             openAppWindow(phone, pkg);
             return;
         }
+        launchOnPhone(phone, pkg, null);
+    }
+
+    /** 直接在被控手机上打开应用；message 不为空时先弹出提示（用于小窗打开失败后的退路）。 */
+    private void launchOnPhone(final Slot phone, final String pkg, String message) {
+        if (phone == null || phone.serial == null) return;
+        if (message != null) toast(message);
         new Thread(() -> AdbHelper.adbCmd(App.mContext, "-s", phone.serial, "shell", "monkey",
                 "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"), "launch-app").start();
+    }
+
+    private int queryAndroidSdk(String serial) {
+        try {
+            return Integer.parseInt(firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial,
+                    "shell", "getprop", "ro.build.version.sdk")).trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String androidName(int sdk) {
+        switch (sdk) {
+            case 28: return "9";
+            case 27: return "8.1";
+            case 26: return "8.0";
+            case 25: return "7.1";
+            case 24: return "7.0";
+            default: return "（API " + sdk + "）";
+        }
+    }
+
+    /**
+     * 小窗打开失败（超时、或启动失败）：关掉这个黑屏小窗，记住这台手机不支持，
+     * 并直接在手机上打开应用。
+     */
+    private void fallbackAppWindow(Slot slot) {
+        if (!slot.active || !slot.isApp) return;
+        Slot parent = slot.parent;
+        String pkg = slot.appPkg;
+        if (parent != null) parent.noAppWindow = true;
+        removePhoneNow(slot);
+        launchOnPhone(parent, pkg, "这台手机不支持用小窗打开应用，已关闭小窗，直接在手机上打开");
     }
 
     /** 点一下按钮，在"在被控手机上打开应用"和"在独立小窗口里打开应用"之间切换。 */
@@ -2996,6 +3211,36 @@ public class MultiActivity extends Activity {
                 return;
             }
         }
+        // 已经确认过这台手机不支持：不再新建小窗，直接在手机上打开
+        if (phone.noAppWindow) {
+            launchOnPhone(phone, pkg, "这台手机不支持用小窗打开应用，已直接在手机上打开");
+            return;
+        }
+        // 先看一下手机的安卓版本：副屏上运行应用需要 Android 10 及以上
+        new Thread(() -> {
+            int sdk = phone.sdkInt;
+            if (sdk <= 0) {
+                sdk = queryAndroidSdk(phone.serial);
+                phone.sdkInt = sdk;
+            }
+            final int finalSdk = sdk;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (finalSdk > 0 && finalSdk < 29) {
+                    phone.noAppWindow = true;
+                    launchOnPhone(phone, pkg, "这台手机是 Android " + androidName(finalSdk)
+                            + "，不支持小窗打开应用（需要 Android 10 及以上），已直接在手机上打开");
+                    return;
+                }
+                createAppWindow(phone, pkg);
+            });
+        }, "app-window-check").start();
+    }
+
+    /**
+     * 在被控手机上新建一块虚拟屏幕，把应用开在上面，并把这块屏幕作为一个新的小窗口显示在侧边。
+     */
+    private void createAppWindow(final Slot phone, final String pkg) {
         Slot free = null;
         for (Slot other : slots) {
             if (!other.active) {
@@ -3043,8 +3288,7 @@ public class MultiActivity extends Activity {
         if (f.serial == null) return;
         showMenuDialog(labelFor(pkg), new String[]{"替换此应用", "从常用应用中删除"}, which -> {
             if (which == 0) {
-                toast("在编辑列表中取消原应用，并勾选要替换的应用");
-                showAppPicker();
+                showAppPicker(pkg);
             } else {
                 List<String> apps = getApps(f.serial);
                 apps.remove(pkg);
@@ -3057,6 +3301,11 @@ public class MultiActivity extends Activity {
 
     /** 读取设备上所有可见已安装包，并优先合并桌面可启动应用；支持多用户/工作资料。 */
     private void showAppPicker() {
+        showAppPicker(null);
+    }
+
+    /** replacePkg 不为空时是"替换这个应用"（单选，位置不变）；为空时是勾选常用应用（多选）。 */
+    private void showAppPicker(final String replacePkg) {
         final Slot f = slots[focusIndex];
         if (!f.active || f.serial == null) {
             toast("先添加一台手机");
@@ -3113,7 +3362,8 @@ public class MultiActivity extends Activity {
                     toast("没有读到应用列表，请确认这台手机已连接");
                     return;
                 }
-                presentAppPicker(f, pkgs);
+                if (replacePkg != null) presentReplacePicker(f, replacePkg, pkgs);
+                else presentAppPicker(f, pkgs);
             });
         }, "app-list").start();
     }
@@ -3127,6 +3377,102 @@ public class MultiActivity extends Activity {
                 if (!pkg.isEmpty()) target.add(pkg);
             }
         }
+    }
+
+    /** 把常用应用里的 oldPkg 换成另一个应用，位置不变（单选）。 */
+    private void presentReplacePicker(final Slot f, final String oldPkg, List<String> found) {
+        final List<String> all = new ArrayList<>(found);
+        all.remove(oldPkg);
+        Collections.sort(all, (a, b) -> {
+            boolean ka = isKnown(a);
+            boolean kb = isKnown(b);
+            if (ka != kb) {
+                return ka ? -1 : 1;
+            }
+            return ka ? labelFor(a).compareToIgnoreCase(labelFor(b)) : a.compareToIgnoreCase(b);
+        });
+        final List<String> shown = new ArrayList<>();
+        final String[] chosen = new String[1];
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        final EditText search = styledEdit("搜索应用名或包名");
+        final ListView lv = new ListView(this);
+        lv.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        final ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_single_choice, new ArrayList<String>()) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                View row = super.getView(position, convertView, parent);
+                if (row instanceof TextView) {
+                    TextView tv = (TextView) row;
+                    tv.setTextColor(COLOR_INK);
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                }
+                return row;
+            }
+        };
+        lv.setAdapter(adapter);
+        box.addView(search, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        box.addView(lv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(380)));
+
+        final Runnable refresh = () -> {
+            String q = search.getText().toString().trim().toLowerCase();
+            shown.clear();
+            adapter.clear();
+            for (String pkg : all) {
+                String disp = labelFor(pkg) + "  (" + pkg + ")";
+                if (q.isEmpty() || disp.toLowerCase().contains(q)) {
+                    shown.add(pkg);
+                    adapter.add(disp);
+                }
+            }
+            adapter.notifyDataSetChanged();
+            lv.clearChoices();
+            for (int i = 0; i < shown.size(); i++) {
+                if (shown.get(i).equals(chosen[0])) lv.setItemChecked(i, true);
+            }
+        };
+        refresh.run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence cs, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence cs, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                refresh.run();
+            }
+        });
+        lv.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < shown.size()) {
+                chosen[0] = shown.get(position);
+                lv.setItemChecked(position, true);
+            }
+        });
+
+        showCardDialog("把「" + labelFor(oldPkg) + "」换成…", box, "替换", () -> {
+            if (chosen[0] == null) {
+                toast("请先选一个要换成的应用");
+                return false;
+            }
+            List<String> apps = getApps(f.serial);
+            apps.remove(chosen[0]); // 新应用如果已经在列表里，先去掉，避免出现两个
+            int idx = apps.indexOf(oldPkg);
+            if (idx >= 0) apps.set(idx, chosen[0]);
+            else apps.add(chosen[0]);
+            saveApps(f.serial, apps);
+            refreshApps();
+            toast("已把 " + labelFor(oldPkg) + " 换成 " + labelFor(chosen[0]));
+            return true;
+        });
     }
 
     private void presentAppPicker(final Slot f, List<String> found) {
@@ -4273,15 +4619,17 @@ public class MultiActivity extends Activity {
         }
         if (f.isApp) {
             showMenuDialog(slotTitle(f), new String[]{"重新打开应用", "关闭此窗口",
-                    "编辑所属手机的常用应用"}, which -> {
+                    "编辑所属手机的常用应用", "复制运行日志（反馈问题用）"}, which -> {
                 if (which == 0) reconnect(f);
                 else if (which == 1) removePhone(f);
-                else showAppPicker();
+                else if (which == 2) showAppPicker();
+                else copyRuntimeLog();
             });
             return;
         }
         showMenuDialog("设置", new String[]{"修改主窗口设备名称", "编辑主窗口手机的常用应用",
-                "重新连接主窗口手机", "移除主窗口手机", "重新连接全部手机"}, which -> {
+                "重新连接主窗口手机", "移除主窗口手机", "重新连接全部手机",
+                "复制运行日志（反馈问题用）"}, which -> {
             switch (which) {
                 case 0:
                     editSlotName(f);
@@ -4295,8 +4643,11 @@ public class MultiActivity extends Activity {
                 case 3:
                     removePhone(f);
                     break;
-                default:
+                case 4:
                     for (Slot other : slots) reconnect(other);
+                    break;
+                default:
+                    copyRuntimeLog();
                     break;
             }
         });
@@ -4358,6 +4709,7 @@ public class MultiActivity extends Activity {
 
             if (status != SendCommands.CmdStatus.SUCCESS) {
                 slot.state = 2;
+                if (slot.isApp) runOnUiThread(() -> fallbackAppWindow(slot));
                 return;
             }
             runOnUiThread(() -> beginSession(slot));
