@@ -4807,8 +4807,23 @@ public class MultiActivity extends Activity {
         });
         slot.session = session;
         slot.state = 1;
-        session.start(surface, Scrcpy.LOCAL_IP + ":" + slot.localPort,
-                slot.surfaceH, slot.surfaceW, 50, false);
+        String target = videoTarget(slot);
+        Log.i(TAG, "[slot" + slot.index + "] video socket -> " + target);
+        session.start(surface, target, slot.surfaceH, slot.surfaceW, 50, false);
+    }
+
+    /**
+     * Tailscale 地址（100.64.0.0/10，链路本身加密）直接连被控端的 7007 端口，
+     * 画面和触摸不再经过本机 adb 转发；其他地址仍走 adb。
+     */
+    private String videoTarget(Slot slot) {
+        if (slot.addr != null) {
+            String host = slot.addr.split(":")[0];
+            if (host.matches("100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d+\\.\\d+")) {
+                return host + ":7007";
+            }
+        }
+        return Scrcpy.LOCAL_IP + ":" + slot.localPort;
     }
 
     private void stopAll() {
