@@ -142,7 +142,7 @@ public class MultiActivity extends Activity {
     private static final int[] DEFAULT_REMOTE_SIZE = {1080, 2340};
 
     // 窗口格子的大小是固定的，只按这个竖屏比例算，和被控手机当前横竖屏无关
-    private static final double CELL_ASPECT = 1080.0 / 2340.0;
+    private static final double CELL_ASPECT = 9.0 / 20.0; // 画面宽:高，即 20:9 竖屏
     // 历史记录里最多保存多少台连接过的手机
     private static final int HISTORY_MAX = 50;
     // 拖动大窗口超过舞台宽度的这个比例，松手后就换边
@@ -150,9 +150,9 @@ public class MultiActivity extends Activity {
     private static final int HANDLE_HEIGHT_DP = 20;
     // 上半部分三行（信息卡片 / 工具栏 / 常用应用）的最小高度，单位 dp。
     // 屏幕上剩下的高度会按比例再加给这三行。想让上半部分更高就调大，想让窗口更大就调小。
-    private static final int TOP_CARD_MIN_DP = 74;
-    private static final int TOP_BAR_MIN_DP = 66;
-    private static final int TOP_APPS_MIN_DP = 84;
+    private static final int TOP_CARD_MIN_DP = 56;
+    private static final int TOP_BAR_MIN_DP = 52;
+    private static final int TOP_APPS_MIN_DP = 60;
     private static final long LONG_PRESS_MS = 600;
     private static final long INFO_REFRESH_MS = 30_000;
 
@@ -896,7 +896,7 @@ public class MultiActivity extends Activity {
         infoFront = new LinearLayout(this);
         infoFront.setOrientation(LinearLayout.VERTICAL);
         infoFront.setGravity(Gravity.CENTER_VERTICAL);
-        infoFront.setPadding(dp(14), dp(7), dp(14), dp(7));
+        infoFront.setPadding(dp(14), dp(3), dp(14), dp(3));
         topTitle = new TextView(this);
         topTitle.setTextColor(COLOR_INK);
         topTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
@@ -926,7 +926,7 @@ public class MultiActivity extends Activity {
         statsRow = buildStatsRow();
         LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        statsLp.topMargin = dp(5);
+        statsLp.topMargin = dp(2);
         infoFront.addView(statsRow, statsLp);
         card.addView(infoFront, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -1771,7 +1771,8 @@ public class MultiActivity extends Activity {
         int groupWA = mainWA + gapA + colWA;
         float sideMargin = (rw - groupWA) / 2f / rw;
         // 横屏、或这样排下来两边空得太多（屏幕偏矮，比如小米 8 SE）：改用布局 B
-        boolean ratioLayout = rw <= rh && sideMargin <= RATIO_LAYOUT_MAX_SIDE_MARGIN;
+        boolean portrait = rw <= rh;
+        boolean ratioLayout = portrait;
 
         int cardMin;
         int barMin;
