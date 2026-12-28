@@ -700,11 +700,13 @@ public class MultiActivity extends Activity {
     private static final int TOP_DESIGN_DP = 160;
     private static final int BAR_GAP_DP = 4;
     private static final int BAR_HEIGHT_DP = 56;
-    private static final float TOP_MIN_SCALE = 0.5f;
+    private static final float TOP_MIN_SCALE = 0.6f;
+    /** 屏幕长宽比小于这个值算“矮屏”（小米 8 SE 是 2.08，K40S 是 2.22，S26U 是 2.17）。 */
+    private static final float COMPACT_MAX_RATIO = 2.12f;
     /** 屏幕长边达到这个 dp 值时三个栏按原尺寸显示，更小的屏幕按比例缩小。调大它，栏会更小。 */
     private static final int UI_REF_DP = 900;
     private static final float UI_MIN_SCALE = 0.75f;
-    /** 三个栏的整体大小：1 是原尺寸，0.7 是缩小 30%。 */
+    /** 矮屏上三个栏的整体大小：1 是原尺寸，0.7 是缩小 30%。 */
     private static final float UI_BAR_SIZE = 0.7f;
     private FrameLayout barWrap;
     private LinearLayout topFront;
@@ -904,18 +906,18 @@ public class MultiActivity extends Activity {
         infoFront.setPadding(dp(14), dp(3), dp(14), dp(3));
         topTitle = new TextView(this);
         topTitle.setTextColor(COLOR_INK);
-        topTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        topTitle.setTextSize(barTextUnit(), 18);
         topTitle.setSingleLine(true);
         topTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         topTitle.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         topSub = new TextView(this);
         topSub.setTextColor(COLOR_MUTED);
-        topSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        topSub.setTextSize(barTextUnit(), 11);
         topSub.setSingleLine(true);
         topSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         // 标题右边的两个小圆点：当前在第几页（左右滑动可以翻页）
         pageDots = new TextView(this);
-        pageDots.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 9);
+        pageDots.setTextSize(barTextUnit(), 9);
         pageDots.setPadding(dp(8), 0, 0, 0);
         updatePageDots(false);
         LinearLayout titleRow = new LinearLayout(this);
@@ -1011,7 +1013,7 @@ public class MultiActivity extends Activity {
         TextView detailTitle = new TextView(this);
         detailTitle.setText("设备参数    ·    右滑返回");
         detailTitle.setTextColor(COLOR_FOCUS);
-        detailTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        detailTitle.setTextSize(barTextUnit(), 13);
         detailTitle.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         detailTitle.setGravity(Gravity.CENTER_VERTICAL);
         infoBack.addView(detailTitle, new LinearLayout.LayoutParams(
@@ -1786,6 +1788,7 @@ public class MultiActivity extends Activity {
             maximized = false;
             applySystemBars();
         }
+        boolean compact = isCompact();
         float ui = uiScale();
         int barH = scaleToolBar(rw, ui);
         topWrap.setVisibility(maximized ? View.GONE : View.VISIBLE);
@@ -1804,10 +1807,23 @@ public class MultiActivity extends Activity {
         int padTA = dp(1);
         int gapA = 0; // 两个窗口只靠各自的边框内边距分开
         float fA = rw > rh ? 0.62f : 1f;
-        // 上面两行的最小高度和底部按键栏使用同一个缩放系数
-        int minTopA = Math.round(dp(TOP_DESIGN_DP) * ui);
-        // 舞台占用两个栏以下的全部高度
-        int hcA = rh - minTopA;
+        int minTopA;
+        int hcA;
+        if (compact) {
+            // 矮屏：两个栏用缩小后的高度，舞台占用剩下的全部高度
+            minTopA = Math.round(dp(TOP_DESIGN_DP) * ui);
+            hcA = rh - minTopA;
+        } else {
+            // 上面两行按原尺寸显示；屏幕较矮时最多占 20% 高度，整体缩小
+            minTopA = Math.max(Math.round(dp(TOP_DESIGN_DP) * TOP_MIN_SCALE),
+                    Math.min(dp(TOP_DESIGN_DP), Math.round(rh * 0.2f)));
+            double aCoef = CELL_ASPECT + CELL_ASPECT / 3.0;
+            double bCoef = -CELL_ASPECT * (handleH + 2 * padFA) + 2 * padFA + gapA
+                    - CELL_ASPECT * 2 * padTA + 2 * padTA;
+            // 名称栏单独占高度（主窗口 24dp，小窗口 20dp），画面区域仍保持 20:9
+            bCoef -= CELL_ASPECT * (dp(24) + dp(20));
+            hcA = Math.min((int) Math.floor((rw - bCoef) / aCoef), rh - minTopA);
+        }
         hcA = Math.max(dp(180), (hcA / 3) * 3);
         int mainWA = (int) Math.round(CELL_ASPECT * (hcA - handleH - 2 * padFA) + 2 * padFA);
         int colWA = (int) Math.round(CELL_ASPECT * (hcA / 3.0 - 2 * padTA) + 2 * padTA);
@@ -1832,10 +1848,12 @@ public class MultiActivity extends Activity {
             top = Math.max(minTop, rh - hc);
             mainCellW = mainWA;
             colW = colWA;
-            // 按手机竖屏比例分配左右两列的宽度，合起来正好等于屏幕宽度
-            mainCellW = Math.round((rw - gapA) * (mainWA / (float) (mainWA + colWA)));
-            colW = rw - gapA - mainCellW;
-            int x0 = 0;
+            // 矮屏，或本来就几乎铺满：按比例分配左右两列，合起来等于屏幕宽度；否则居中
+            if (compact || mainWA + gapA + colWA >= rw * 0.9f) {
+                mainCellW = Math.round((rw - gapA) * (mainWA / (float) (mainWA + colWA)));
+                colW = rw - gapA - mainCellW;
+            }
+            int x0 = Math.max(0, (rw - mainCellW - gapA - colW) / 2);
             if (thumbOnRight) {
                 mx = x0;
                 tx = x0 + mainCellW + gapA;
@@ -1873,7 +1891,12 @@ public class MultiActivity extends Activity {
         }
 
         // 上半部分放不下时按比例缩小：先按更大的尺寸排版，再缩到实际大小，左右仍与屏幕同宽
-        float scale = Math.max(TOP_MIN_SCALE, Math.min(ui, top / (float) dp(TOP_DESIGN_DP)));
+        float scale = 1f;
+        if (compact) {
+            scale = Math.min(ui, top / (float) dp(TOP_DESIGN_DP));
+        } else if (ratioLayout) {
+            scale = Math.max(TOP_MIN_SCALE, Math.min(1f, top / (float) dp(TOP_DESIGN_DP)));
+        }
         int designH = Math.round(top / scale);
         // 上半部分两行：在最小高度的基础上，按比例分配多出来的高度
         int rowsTotal = designH - overhead;
@@ -1985,8 +2008,23 @@ public class MultiActivity extends Activity {
         maximizeButton.setLayoutParams(lp);
     }
 
+    /** 是否是矮屏。按物理分辨率判断，和状态栏、导航栏无关。 */
+    private boolean isCompact() {
+        android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(m);
+        int longSide = Math.max(m.widthPixels, m.heightPixels);
+        int shortSide = Math.min(m.widthPixels, m.heightPixels);
+        return longSide < shortSide * COMPACT_MAX_RATIO;
+    }
+
+    /** 矮屏上的文字不跟随系统字号，避免撑破缩小后的栏。 */
+    private int barTextUnit() {
+        return isCompact() ? TypedValue.COMPLEX_UNIT_DIP : TypedValue.COMPLEX_UNIT_SP;
+    }
+
     /** 三个栏共用的缩放系数，按整个屏幕的长边计算（和状态栏、是否最大化无关）。 */
     private float uiScale() {
+        if (!isCompact()) return 1f;
         int longSide = Math.max(rootView.getWidth(), rootView.getHeight());
         return UI_BAR_SIZE * Math.max(UI_MIN_SCALE, Math.min(1f, longSide / (float) dp(UI_REF_DP)));
     }
@@ -2015,7 +2053,7 @@ public class MultiActivity extends Activity {
         if (dock) {
             if (restoreButton == null) {
                 restoreButton = toolButton("⤡\n恢复", v -> setMaximized(false));
-                restoreButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+                restoreButton.setTextSize(barTextUnit(), 11);
                 restoreButton.setContentDescription("恢复原窗口大小");
             }
             toolBar.addView(restoreButton, 0, new LinearLayout.LayoutParams(
@@ -2395,7 +2433,7 @@ public class MultiActivity extends Activity {
     private TextView statText() {
         TextView tv = new TextView(this);
         tv.setTextColor(COLOR_INK);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        tv.setTextSize(barTextUnit(), 11.5f);
         tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         tv.setSingleLine(true);
         tv.setHorizontallyScrolling(true);
@@ -2596,12 +2634,12 @@ public class MultiActivity extends Activity {
         TextView key = new TextView(this);
         key.setText(label);
         key.setTextColor(COLOR_MUTED);
-        key.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 8);
+        key.setTextSize(barTextUnit(), 8);
         key.setSingleLine(true);
         TextView val = new TextView(this);
         val.setText(value);
         val.setTextColor(COLOR_INK);
-        val.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10);
+        val.setTextSize(barTextUnit(), 10);
         val.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         // 放不下的内容横向滚动显示（跑马灯），放得下的保持不动
         val.setSingleLine(true);
@@ -3077,14 +3115,14 @@ public class MultiActivity extends Activity {
         if (pkg == null) {
             TextView plus = new TextView(this);
             plus.setText("＋"); plus.setTextColor(0xFF18181B);
-            plus.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 25);
+            plus.setTextSize(barTextUnit(), 25);
             plus.setGravity(Gravity.CENTER);
             iconBox.addView(plus, new FrameLayout.LayoutParams(-1, -1));
         } else {
             TextView fallback = new TextView(this);
             fallback.setText(label.isEmpty() ? "?" : label.substring(0, 1));
             fallback.setTextColor(Color.WHITE);
-            fallback.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19);
+            fallback.setTextSize(barTextUnit(), 19);
             fallback.setGravity(Gravity.CENTER);
             iconBox.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
             iconBox.addView(icon, new FrameLayout.LayoutParams(-1, -1));
@@ -3106,7 +3144,7 @@ public class MultiActivity extends Activity {
         TextView name = new TextView(this);
         name.setText(label);
         name.setTextColor(0xFF3F3F46);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        name.setTextSize(barTextUnit(), 11);
         name.setSingleLine(true);
         name.setGravity(Gravity.CENTER);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
