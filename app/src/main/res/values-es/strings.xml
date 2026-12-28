@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="app_name">ScrcpyForAndroid</string>
+  <string name="app_name">MultiDeck</string>
   <string name="app_title">Scrcpy para Android</string>
   <string name="label_server_ip">Dirección IP del dispositivo remoto, ej.: 192.168.0.73</string>
   <string name="status_online">En línea</string>

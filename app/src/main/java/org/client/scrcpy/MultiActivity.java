@@ -127,7 +127,6 @@ public class MultiActivity extends Activity {
     // 上半部分三行（信息卡片 / 工具栏 / 常用应用）的最小高度，单位 dp。
     // 屏幕上剩下的高度会按比例再加给这三行。想让上半部分更高就调大，想让窗口更大就调小。
     private static final int TOP_CARD_MIN_DP = 56;
-    private static final int TOP_BAR_MIN_DP = 52;
     private static final int TOP_APPS_MIN_DP = 60;
     private static final long LONG_PRESS_MS = 600;
     private static final long INFO_REFRESH_MS = 30_000;
@@ -698,7 +697,9 @@ public class MultiActivity extends Activity {
     private FrameLayout topPanel;
     /** 包住上半部分：屏幕偏矮时里面按设计高度排版，再整体等比缩小。 */
     private FrameLayout topWrap;
-    private static final int TOP_DESIGN_DP = 184;
+    private static final int TOP_DESIGN_DP = 160;
+    private static final int BAR_GAP_DP = 4;
+    private static final int BAR_HEIGHT_DP = 56;
     private static final float TOP_MIN_SCALE = 0.6f;
     private LinearLayout topFront;
     private FrameLayout infoCard;
@@ -718,7 +719,6 @@ public class MultiActivity extends Activity {
     private boolean maximized = false;
     private TextView maximizeButton;
     private TextView restoreButton;
-    private ViewGroup.LayoutParams toolBarHomeLp;
     private final int[] systemPadding = new int[4];
     private TextView topTitle;
     private TextView topSub;
@@ -823,6 +823,8 @@ public class MultiActivity extends Activity {
             if (bottom > 0 && bottom <= dp(32)) {
                 bottom = Math.max(0, bottom - dp(10));
             }
+            // 状态栏下面的留白收窄一些
+            if (topInset > dp(32)) topInset -= dp(10);
             systemPadding[0] = left;
             systemPadding[1] = topInset;
             systemPadding[2] = right;
@@ -971,10 +973,6 @@ public class MultiActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT);
         settingsLp.setMargins(dp(4), dp(3), dp(1), dp(3));
         bar.addView(settingsButton, settingsLp);
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(68));
-        barLp.bottomMargin = dp(4);
-        front.addView(bar, barLp);
 
         // 3. 常用应用
         HorizontalScrollView scroll = new HorizontalScrollView(this);
@@ -1054,6 +1052,12 @@ public class MultiActivity extends Activity {
         stage.addView(maximizeButton, new FrameLayout.LayoutParams(dp(44), dp(44)));
         root.addView(stage, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+
+        // 按键栏固定在屏幕最下方，和画面之间留一点间距，减少误触
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(BAR_HEIGHT_DP));
+        barLp.topMargin = dp(BAR_GAP_DP);
+        root.addView(toolBar, barLp);
 
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
@@ -1778,15 +1782,19 @@ public class MultiActivity extends Activity {
             layoutMaximized(focus, rw, rh);
             return;
         }
+        // 底部按键栏占用的高度
+        rh -= dp(BAR_HEIGHT_DP + BAR_GAP_DP);
         int handleH = dp(HANDLE_HEIGHT_DP);
-        int overhead = dp(16); // 上下内边距 8dp + 行间距 8dp
+        int overhead = dp(12); // 上下内边距 8dp + 行间距 8dp
 
         // ---- 布局 A：窗口严格按手机竖屏比例排，整块左右居中（K40S、S26U 这类又高又窄的屏幕）
         int padFA = dp(2);
         int padTA = dp(1);
         int gapA = 0; // 两个窗口只靠各自的边框内边距分开
         float fA = rw > rh ? 0.62f : 1f;
-        int minTopA = Math.round(dp(TOP_DESIGN_DP) * TOP_MIN_SCALE);
+        // 上面两行按原尺寸显示；屏幕较矮时最多占 20% 高度，整体缩小
+        int minTopA = Math.max(Math.round(dp(TOP_DESIGN_DP) * TOP_MIN_SCALE),
+                Math.min(dp(TOP_DESIGN_DP), Math.round(rh * 0.2f)));
         double aCoef = CELL_ASPECT + CELL_ASPECT / 3.0;
         double bCoef = -CELL_ASPECT * (handleH + 2 * padFA) + 2 * padFA + gapA
                 - CELL_ASPECT * 2 * padTA + 2 * padTA;
@@ -1803,7 +1811,6 @@ public class MultiActivity extends Activity {
         boolean ratioLayout = portrait;
 
         int cardMin;
-        int barMin;
         int appsMin;
         int minTop;
         int top;
@@ -1814,7 +1821,6 @@ public class MultiActivity extends Activity {
         int tx;
         if (ratioLayout) {
             cardMin = dp(56);
-            barMin = dp(52);
             appsMin = dp(60);
             minTop = minTopA;
             hc = hcA;
@@ -1839,13 +1845,12 @@ public class MultiActivity extends Activity {
             float heightScale = Math.max(0.74f, Math.min(1f, rh / (float) dp(840)));
             float f = (rw > rh ? 0.62f : 1f) * heightScale;
             cardMin = dp(Math.round(TOP_CARD_MIN_DP * f));
-            barMin = dp(Math.round(TOP_BAR_MIN_DP * f));
             appsMin = dp(Math.round(TOP_APPS_MIN_DP * f));
-            minTop = cardMin + barMin + appsMin + overhead;
+            minTop = cardMin + appsMin + overhead;
             int margin = dp(8); // 和上半部分卡片的左右边距一致
             int gap = dp(4);
-            // 上半部分占屏幕高度的约 28%（不少于最小高度），舞台占剩下的全部高度，底部不留白
-            top = Math.max(minTop, Math.round(rh * 0.28f));
+            // 上半部分占屏幕高度的约 20%（不少于最小高度），舞台占剩下的全部高度，底部不留白
+            top = Math.max(minTop, Math.round(rh * 0.20f));
             top = Math.min(top, Math.max(minTop, rh - dp(200)));
             hc = Math.max(dp(180), ((rh - top) / 3) * 3); // 3 个小窗口正好均分
             top = Math.max(minTop, rh - hc);
@@ -1867,12 +1872,11 @@ public class MultiActivity extends Activity {
         // 上半部分放不下时按比例缩小：先按更大的尺寸排版，再缩到实际大小，左右仍与屏幕同宽
         float scale = ratioLayout ? Math.max(TOP_MIN_SCALE, Math.min(1f, top / (float) dp(TOP_DESIGN_DP))) : 1f;
         int designH = Math.round(top / scale);
-        // 上半部分三行：在最小高度的基础上，按比例分配多出来的高度
+        // 上半部分两行：在最小高度的基础上，按比例分配多出来的高度
         int rowsTotal = designH - overhead;
-        int extra = rowsTotal - (cardMin + barMin + appsMin);
-        int cardH = cardMin + Math.round(extra * 0.25f);
-        int barH = barMin + Math.round(extra * 0.40f);
-        int appsH = rowsTotal - cardH - barH;
+        int extra = rowsTotal - (cardMin + appsMin);
+        int cardH = rowsTotal / 2;
+        int appsH = rowsTotal - cardH;
         FrameLayout.LayoutParams panelLp = (FrameLayout.LayoutParams) topPanel.getLayoutParams();
         int designW = Math.round(rw / scale);
         if (panelLp.width != designW) {
@@ -1886,7 +1890,6 @@ public class MultiActivity extends Activity {
         setHeight(topWrap, top);
         setHeight(topPanel, designH);
         setHeight(infoCard, cardH);
-        setHeight(toolBar, barH);
         setHeight(appsScroll, appsH);
         setHeight(stage, hc);
 
@@ -1951,7 +1954,7 @@ public class MultiActivity extends Activity {
 
     /** 最大化：主窗口占满屏幕，其他窗口和顶部三行暂时隐藏（连接不断开）。 */
     private void layoutMaximized(Slot focus, int rw, int rh) {
-        int barH = dp(64);
+        int barH = dp(BAR_HEIGHT_DP);
         int stageH = rh - barH;
         setHeight(stage, stageH);
         for (Slot other : slots) {
@@ -1980,13 +1983,11 @@ public class MultiActivity extends Activity {
         maximizeButton.setLayoutParams(lp);
     }
 
-    /** 最大化时把按键栏移到屏幕最下方并加上恢复按钮，恢复时放回原处。 */
+    /** 最大化时在按键栏左侧加上恢复按钮，并去掉和画面之间的间距。 */
     private void dockToolBar(boolean dock) {
-        boolean docked = toolBar.getParent() == rootView;
+        boolean docked = restoreButton != null && restoreButton.getParent() == toolBar;
         if (dock == docked) return;
-        ((ViewGroup) toolBar.getParent()).removeView(toolBar);
         if (dock) {
-            toolBarHomeLp = toolBar.getLayoutParams();
             if (restoreButton == null) {
                 restoreButton = toolButton("⤡\n恢复", v -> setMaximized(false));
                 restoreButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -1994,12 +1995,12 @@ public class MultiActivity extends Activity {
             }
             toolBar.addView(restoreButton, 0, new LinearLayout.LayoutParams(
                     dp(52), LinearLayout.LayoutParams.MATCH_PARENT));
-            rootView.addView(toolBar, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(64)));
         } else {
             toolBar.removeView(restoreButton);
-            topFront.addView(toolBar, 1, toolBarHomeLp);
         }
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) toolBar.getLayoutParams();
+        lp.topMargin = dock ? 0 : dp(BAR_GAP_DP);
+        toolBar.setLayoutParams(lp);
     }
 
     private void setMaximized(boolean value) {
