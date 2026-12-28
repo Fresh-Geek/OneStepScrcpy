@@ -700,10 +700,12 @@ public class MultiActivity extends Activity {
     private static final int TOP_DESIGN_DP = 160;
     private static final int BAR_GAP_DP = 4;
     private static final int BAR_HEIGHT_DP = 56;
-    private static final float TOP_MIN_SCALE = 0.6f;
+    private static final float TOP_MIN_SCALE = 0.5f;
     /** 屏幕长边达到这个 dp 值时三个栏按原尺寸显示，更小的屏幕按比例缩小。调大它，栏会更小。 */
     private static final int UI_REF_DP = 900;
     private static final float UI_MIN_SCALE = 0.75f;
+    /** 三个栏的整体大小：1 是原尺寸，0.7 是缩小 30%。 */
+    private static final float UI_BAR_SIZE = 0.7f;
     private FrameLayout barWrap;
     private LinearLayout topFront;
     private FrameLayout infoCard;
@@ -1804,18 +1806,12 @@ public class MultiActivity extends Activity {
         float fA = rw > rh ? 0.62f : 1f;
         // 上面两行的最小高度和底部按键栏使用同一个缩放系数
         int minTopA = Math.round(dp(TOP_DESIGN_DP) * ui);
-        double aCoef = CELL_ASPECT + CELL_ASPECT / 3.0;
-        double bCoef = -CELL_ASPECT * (handleH + 2 * padFA) + 2 * padFA + gapA
-                - CELL_ASPECT * 2 * padTA + 2 * padTA;
-        // 名称栏单独占高度（主窗口 24dp，小窗口 20dp），画面区域仍保持 20:9
-        bCoef -= CELL_ASPECT * (dp(24) + dp(20));
-        int hcA = Math.min((int) Math.floor((rw - bCoef) / aCoef), rh - minTopA);
+        // 舞台占用两个栏以下的全部高度
+        int hcA = rh - minTopA;
         hcA = Math.max(dp(180), (hcA / 3) * 3);
         int mainWA = (int) Math.round(CELL_ASPECT * (hcA - handleH - 2 * padFA) + 2 * padFA);
         int colWA = (int) Math.round(CELL_ASPECT * (hcA / 3.0 - 2 * padTA) + 2 * padTA);
-        int groupWA = mainWA + gapA + colWA;
-        float sideMargin = (rw - groupWA) / 2f / rw;
-        // 横屏、或这样排下来两边空得太多（屏幕偏矮，比如小米 8 SE）：改用布局 B
+        // 横屏用布局 B；竖屏时窗口左右铺满，和上下栏等宽
         boolean portrait = rw <= rh;
         boolean ratioLayout = portrait;
 
@@ -1836,12 +1832,10 @@ public class MultiActivity extends Activity {
             top = Math.max(minTop, rh - hc);
             mainCellW = mainWA;
             colW = colWA;
-            // 只有极矮的屏幕（高度受限很多）才居中留边，否则直接铺满
-            if (groupWA >= rw * 0.9f) {
-                mainCellW = Math.round((rw - gapA) * (mainWA / (float) (mainWA + colWA)));
-                colW = rw - gapA - mainCellW;
-            }
-            int x0 = Math.max(0, (rw - mainCellW - gapA - colW) / 2);
+            // 按手机竖屏比例分配左右两列的宽度，合起来正好等于屏幕宽度
+            mainCellW = Math.round((rw - gapA) * (mainWA / (float) (mainWA + colWA)));
+            colW = rw - gapA - mainCellW;
+            int x0 = 0;
             if (thumbOnRight) {
                 mx = x0;
                 tx = x0 + mainCellW + gapA;
@@ -1994,7 +1988,7 @@ public class MultiActivity extends Activity {
     /** 三个栏共用的缩放系数，按整个屏幕的长边计算（和状态栏、是否最大化无关）。 */
     private float uiScale() {
         int longSide = Math.max(rootView.getWidth(), rootView.getHeight());
-        return Math.max(UI_MIN_SCALE, Math.min(1f, longSide / (float) dp(UI_REF_DP)));
+        return UI_BAR_SIZE * Math.max(UI_MIN_SCALE, Math.min(1f, longSide / (float) dp(UI_REF_DP)));
     }
 
     /** 把按键栏整体按比例缩放，返回缩放后实际占用的高度。 */
