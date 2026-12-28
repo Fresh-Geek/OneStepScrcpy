@@ -19,6 +19,7 @@
 
         <activity
             android:name=".MultiActivity"
+            android:enableOnBackInvokedCallback="false"
             android:exported="true"
             android:label="OneStep Multi"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">

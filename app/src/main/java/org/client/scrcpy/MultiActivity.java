@@ -714,6 +714,9 @@ public class MultiActivity extends Activity {
     private int lastInnerH = 0;
 
     private FrameLayout stage;
+    /** 主窗口是否最大化（铺满整个屏幕）。 */
+    private boolean maximized = false;
+    private TextView maximizeButton;
     private TextView topTitle;
     private TextView topSub;
     private IconButton orientBtn;
@@ -818,6 +821,8 @@ public class MultiActivity extends Activity {
                 bottom = Math.max(0, bottom - dp(10));
             }
             v.setPadding(left, topInset, right, bottom);
+            // 进入、退出全屏时只有留白变化，需要重新排版
+            v.post(this::layoutStage);
             return insets;
         });
 
@@ -1032,6 +1037,14 @@ public class MultiActivity extends Activity {
         thumbBar.setVisibility(View.GONE);
         thumbBar.setListener(this::onThumbScroll);
         stage.addView(thumbBar, new FrameLayout.LayoutParams(dp(12), dp(100)));
+        maximizeButton = new TextView(this);
+        maximizeButton.setGravity(Gravity.CENTER);
+        maximizeButton.setTextColor(Color.WHITE);
+        maximizeButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        maximizeButton.setElevation(dp(13));
+        maximizeButton.setVisibility(View.GONE);
+        maximizeButton.setOnClickListener(v -> setMaximized(!maximized));
+        stage.addView(maximizeButton, new FrameLayout.LayoutParams(dp(44), dp(44)));
         root.addView(stage, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
 
@@ -1741,6 +1754,16 @@ public class MultiActivity extends Activity {
         lastInnerH = rh;
 
         Slot focus = slots[focusIndex];
+        // 主窗口里的手机被移除后，自动回到原来的布局
+        if (maximized && !focus.active) {
+            maximized = false;
+            applySystemBars();
+        }
+        topWrap.setVisibility(maximized ? View.GONE : View.VISIBLE);
+        if (maximized) {
+            layoutMaximized(focus, rw, rh);
+            return;
+        }
         int handleH = dp(HANDLE_HEIGHT_DP);
         int overhead = dp(16); // 上下内边距 8dp + 行间距 8dp
 
@@ -1893,6 +1916,8 @@ public class MultiActivity extends Activity {
             }
         }
         updateThumbBar(tx, colW, hc);
+        // 最大化按钮放在主窗口右上角（拖动条和名称栏这两行，不挡画面）
+        updateMaximizeButton(focus, mx + mainCellW - dp(46), 0);
 
         // Android 10+ may interpret a horizontal swipe starting at the screen
         // edge as the system Back gesture before the remote device receives it.
@@ -1908,6 +1933,69 @@ public class MultiActivity extends Activity {
                 }
             }
         }
+    }
+
+    /** 最大化：主窗口占满屏幕，其他窗口和顶部三行暂时隐藏（连接不断开）。 */
+    private void layoutMaximized(Slot focus, int rw, int rh) {
+        setHeight(stage, rh);
+        for (Slot other : slots) {
+            if (other != focus) {
+                other.frame.setVisibility(View.GONE);
+                other.focused = false;
+            }
+        }
+        thumbBar.setVisibility(View.GONE);
+        place(focus, 0, 0, rw, rh, true);
+        // 按钮放在左侧中间，半透明，尽量少挡画面
+        updateMaximizeButton(focus, 0, rh / 2 - dp(22));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            focus.frame.setSystemGestureExclusionRects(Collections.singletonList(
+                    new Rect(0, 0, rw, rh)));
+        }
+    }
+
+    private void updateMaximizeButton(Slot focus, int x, int y) {
+        maximizeButton.setVisibility(focus.active ? View.VISIBLE : View.GONE);
+        maximizeButton.setText(maximized ? "⤡" : "⤢");
+        maximizeButton.setContentDescription(maximized ? "恢复原窗口大小" : "窗口最大化");
+        maximizeButton.setBackground(maximized ? roundedBg(0x66000000) : null);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = x;
+        lp.topMargin = y;
+        maximizeButton.setLayoutParams(lp);
+    }
+
+    private void setMaximized(boolean value) {
+        maximized = value;
+        applySystemBars();
+        layoutStage();
+    }
+
+    /** 最大化时隐藏状态栏和导航栏（从屏幕边缘滑动可临时呼出）。 */
+    private void applySystemBars() {
+        View decor = getWindow().getDecorView();
+        int hide = View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        int flags = decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(maximized ? flags | hide : flags & ~hide);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 弹窗关闭后系统栏可能重新出现，再隐藏一次
+        if (hasFocus && maximized) applySystemBars();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (maximized) {
+            setMaximized(false);
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void stopThumbFling() {
@@ -1983,7 +2071,7 @@ public class MultiActivity extends Activity {
      */
     private void place(Slot slot, int cx, int cy, int cw, int ch, boolean focused) {
         int pad = focused ? dp(2) : dp(1);
-        int handleH = focused ? dp(HANDLE_HEIGHT_DP) : 0;
+        int handleH = focused && !maximized ? dp(HANDLE_HEIGHT_DP) : 0;
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cw, ch);
         lp.gravity = Gravity.TOP | Gravity.START;
@@ -2000,7 +2088,7 @@ public class MultiActivity extends Activity {
         int[] r = remoteSize(slot);
 
         // 设备名称单独占一行，不盖在手机画面上
-        int labelH = slot.active ? dp(focused ? 24 : 20) : 0;
+        int labelH = slot.active && !maximized ? dp(focused ? 24 : 20) : 0;
         availH = Math.max(1, availH - labelH);
 
         FrameLayout.LayoutParams lblp = new FrameLayout.LayoutParams(
@@ -2028,8 +2116,8 @@ public class MultiActivity extends Activity {
         slot.letterbox.setVisibility(slot.active ? View.VISIBLE : View.GONE);
         slot.view.setVisibility(slot.active ? View.VISIBLE : View.GONE);
         slot.plus.setVisibility(slot.active ? View.GONE : View.VISIBLE);
-        slot.statusView.setVisibility(slot.active ? View.VISIBLE : View.GONE);
-        slot.handle.setVisibility(focused ? View.VISIBLE : View.GONE);
+        slot.statusView.setVisibility(slot.active && !maximized ? View.VISIBLE : View.GONE);
+        slot.handle.setVisibility(focused && !maximized ? View.VISIBLE : View.GONE);
 
         slot.focused = focused;
         slot.laidW = r[0];
