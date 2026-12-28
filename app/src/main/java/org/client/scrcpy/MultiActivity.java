@@ -4156,8 +4156,11 @@ public class MultiActivity extends Activity {
         if (s != null) s.stop();
         // 即使仍处于连接阶段、尚未创建 Session，也清理该窗口使用的 ADB forward。
         final int port = slot.localPort;
-        new Thread(() -> AdbHelper.adbCmd(App.mContext, "forward", "--remove", "tcp:" + port),
-                "multi-cleanup").start();
+        final String serial = slot.serial;
+        if (serial != null) {
+            new Thread(() -> AdbHelper.adbCmd(App.mContext, "-s", serial, "forward", "--remove", "tcp:" + port),
+                    "multi-cleanup").start();
+        }
         slot.active = false;
         slot.isApp = false;
         slot.parent = null;
@@ -4396,14 +4399,16 @@ public class MultiActivity extends Activity {
     }
 
     /**
-     * Tailscale 地址（100.64.0.0/10，链路本身加密）直接连被控端的 7007 端口，
-     * 画面和触摸不再经过本机 adb 转发；其他地址仍走 adb。
+     * 局域网和 Tailscale 地址直接连被控端的端口，画面和触摸不经过本机 adb 转发；
+     * 其他地址仍走 adb。注意：局域网直连没有加密，只应在可信任的网络里使用。
+     * 小窗一律走 adb。
      */
     private String videoTarget(Slot slot) {
-        // 小窗的 server 监听的不是 7007 端口，仍然走 adb 转发
-        if (!slot.isApp && slot.addr != null) {
+        if (slot.addr != null) {
             String host = slot.addr.split(":")[0];
-            if (host.matches("100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d+\\.\\d+")) {
+            boolean lan = host.matches("(10\\.\\d+|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.\\d+\\.\\d+");
+            boolean tailscale = DeviceScanner.isTailscaleIp(host);
+            if (!slot.isApp && (lan || tailscale)) {
                 return host + ":7007";
             }
         }

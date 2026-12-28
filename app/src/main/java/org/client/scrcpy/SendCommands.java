@@ -132,21 +132,50 @@ public class SendCommands {
 
     private CmdStatus startPortForward(Context context, String ip, int port, int serverport, int devicePort) {
         Log.i("Scrcpy", "try connect to ip: " + ip);
-        AdbHelper.adbCmd(App.mContext, "connect", ip + ":" + port);
-        // 复制server端到可执行目录（内部存储，避免外部存储不可用时连接失败）
-        String pushRet = AdbHelper.adbCmd(App.mContext, "-s", ip + ":" + port, "push",
-                AdbHelper.getServerJarFile(context).getAbsolutePath(), "/data/local/tmp/scrcpy-server.jar");
-
-        Log.i("Scrcpy", "pushRet: " + pushRet);
-
-        String adbTextCmd = AdbHelper.adbCmd(App.mContext, "-s", ip + ":" + port, "shell", "ls", "-alh", "/data/local/tmp/scrcpy-server.jar");
-        if (TextUtils.isEmpty(adbTextCmd)) {
+        // 手机已经在线就不再执行 connect（同一台手机开第二个窗口时）
+        Log.i("Scrcpy", "step: connect");
+        boolean online = AdbHelper.isDeviceOnline(App.mContext, ip, port);
+        Log.i("Scrcpy", "step: connect done, online=" + online);
+        String serial = ip + ":" + port;
+        // server 启动后会删掉自己的 jar，所以在被控端另存一份母本。
+        // 主画面连接时推送母本；小窗直接在被控端复制，不再传输文件。
+        boolean appWindow = devicePort != 7007;
+        if (!appWindow) {
+            pushMaster(context, serial);
+        }
+        copyMaster(serial);
+        if (appWindow && !jarExists(serial)) {
+            // 母本不存在（例如被清理过）才重新推送
+            pushMaster(context, serial);
+            copyMaster(serial);
+        }
+        if (!jarExists(serial)) {
             return CmdStatus.ERROR;
         }
         // 开启本地端口 forward 转发
         Log.i("Scrcpy", "开启本地端口转发");
         AdbHelper.adbCmd(App.mContext, "-s", ip + ":" + port, "forward", "tcp:" + serverport, "tcp:" + devicePort);
         return CmdStatus.SUCCESS;
+    }
+
+    private static final String SERVER_JAR = "/data/local/tmp/scrcpy-server.jar";
+    private static final String MASTER_JAR = "/data/local/tmp/onestep-server-master.jar";
+
+    private void pushMaster(Context context, String serial) {
+        Log.i("Scrcpy", "step: push");
+        String pushRet = AdbHelper.adbCmd(App.mContext, "-s", serial, "push",
+                AdbHelper.getServerJarFile(context).getAbsolutePath(), MASTER_JAR);
+        Log.i("Scrcpy", "pushRet: " + pushRet);
+    }
+
+    private void copyMaster(String serial) {
+        Log.i("Scrcpy", "step: copy");
+        AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "cp", MASTER_JAR, SERVER_JAR);
+        Log.i("Scrcpy", "step: copy done");
+    }
+
+    private boolean jarExists(String serial) {
+        return !TextUtils.isEmpty(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "ls", SERVER_JAR));
     }
 
     private void newAdbServerStart(String[] command) {
