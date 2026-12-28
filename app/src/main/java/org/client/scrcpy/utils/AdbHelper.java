@@ -222,6 +222,8 @@ public class AdbHelper {
             case "disconnect":
             case "devices":
                 return 5_000;
+            case "pair":
+                return 15_000;
             case "shell":
             case "forward":
                 return 10_000;

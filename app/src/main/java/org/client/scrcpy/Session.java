@@ -191,6 +191,9 @@ public class Session {
     }
 
 
+    /** 画面是否铺满裁切，触摸坐标要按同样的方式换算。 */
+    public volatile boolean fillScreen = false;
+
     public boolean touchevent(MotionEvent touch_event, boolean landscape, int displayW, int displayH) {
         if (displayW <= 0 || displayH <= 0) {
             return true;
@@ -234,10 +237,11 @@ public class Session {
      * Mappa il tocco dal SurfaceView ai pixel del device remoto, con letterbox
      * se l'aspect del remoto non coincide con quello del client.
      */
-    private static int[] mapTouchToRemote(float touchX, float touchY,
+    private int[] mapTouchToRemote(float touchX, float touchY,
                                           int displayW, int displayH,
                                           float remoteW, float remoteH) {
-        float scale = Math.min(displayW / remoteW, displayH / remoteH);
+        float scale = fillScreen ? Math.max(displayW / remoteW, displayH / remoteH)
+                : Math.min(displayW / remoteW, displayH / remoteH);
         float contentW = remoteW * scale;
         float contentH = remoteH * scale;
         if (contentW <= 0f || contentH <= 0f) {
