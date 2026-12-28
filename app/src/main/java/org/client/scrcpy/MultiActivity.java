@@ -2561,9 +2561,10 @@ public class MultiActivity extends Activity {
         List<String[]> list = new ArrayList<>();
         if (slot.infoItems != null) {
             for (String[] row : slot.infoItems) {
-                if (row.length >= 2 && "CPU 架构".equals(row[0]) && !TextUtils.isEmpty(slot.statCpu)) {
-                    // CPU 这一行：架构 + 芯片型号
-                    list.add(new String[]{"CPU", row[1] + " · " + slot.statCpu});
+                if (row.length >= 3 && !TextUtils.isEmpty(row[2])) {
+                    // 系统版本和 CPU 合在一格：版本 · 芯片型号 · 架构
+                    String cpu = TextUtils.isEmpty(slot.statCpu) ? row[2] : slot.statCpu + " · " + row[2];
+                    list.add(new String[]{row[0], row[1] + " · " + cpu});
                 } else {
                     list.add(row);
                 }
@@ -2661,7 +2662,6 @@ public class MultiActivity extends Activity {
             try {
                 String model = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.model"));
                 String brand = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.brand"));
-                String manufacturer = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.manufacturer"));
                 String release = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.build.version.release"));
                 String sdk = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.build.version.sdk"));
                 try {
@@ -2701,19 +2701,16 @@ public class MultiActivity extends Activity {
                 if (!TextUtils.isEmpty(release)) sub.append(" · Android ").append(release);
                 slot.infoSub = sub.toString();
                 StringBuilder detail = new StringBuilder();
-                detail.append("设备名称：").append(emptyDash(slotTitle(slot))).append("    连接地址：").append(emptyDash(slot.addr)).append("\n");
-                detail.append("型号：").append(emptyDash(model)).append("    品牌：").append(emptyDash(brand)).append(" / ").append(emptyDash(manufacturer)).append("\n");
+                detail.append("连接地址：").append(emptyDash(slot.addr)).append("\n");
+                detail.append("型号 / 品牌：").append(emptyDash(model)).append(" / ").append(emptyDash(brand)).append("\n");
                 detail.append("Android：").append(emptyDash(release)).append(" (API ").append(emptyDash(sdk)).append(")    CPU：").append(emptyDash(abi)).append("\n");
                 detail.append("屏幕：").append(emptyDash(resolution)).append("    密度：").append(emptyDash(density)).append("\n");
                 detail.append("电池：").append(level).append("    温度：").append(temperature).append("    健康：").append(health);
                 slot.infoDetail = detail.toString();
                 slot.infoItems = new String[][]{
-                        {"设备名称", emptyDash(slotTitle(slot))},
                         {"连接地址", emptyDash(slot.addr)},
-                        {"型号", emptyDash(model)},
-                        {"品牌 / 制造商", emptyDash(brand) + " / " + emptyDash(manufacturer)},
-                        {"Android / API", emptyDash(release) + " / " + emptyDash(sdk)},
-                        {"CPU 架构", emptyDash(abi)},
+                        {"型号 / 品牌", emptyDash(model) + " / " + emptyDash(brand)},
+                        {"Android / API · CPU", emptyDash(release) + " / " + emptyDash(sdk), emptyDash(abi)},
                         {"屏幕 / 密度", emptyDash(resolution) + " / " + emptyDash(density)},
                         {"电池 / 温度", level + " / " + temperature + " · " + health}
                 };
