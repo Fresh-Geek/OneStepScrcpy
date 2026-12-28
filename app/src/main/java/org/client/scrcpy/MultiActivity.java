@@ -775,7 +775,7 @@ public class MultiActivity extends Activity {
         // adb 重置会结束被控端服务，已经连上的窗口需要重新连接
         AdbHelper.setResetListener(serial -> runOnUiThread(() -> {
             for (Slot slot : slots) {
-                if (slot != null && slot.active && isConnected(slot)
+                if (slot != null && slot.active && isConnected(slot) && usesAdbForward(slot)
                         && (serial == null || serial.equals(slot.serial))) {
                     reconnect(slot);
                 }
@@ -783,7 +783,8 @@ public class MultiActivity extends Activity {
         }));
         AdbHelper.setStreamingCheck(serial -> {
             for (Slot slot : slots) {
-                if (slot != null && slot.active && serial.equals(slot.serial) && isConnected(slot)) {
+                if (slot != null && slot.active && serial.equals(slot.serial) && isConnected(slot)
+                        && usesAdbForward(slot)) {
                     return true;
                 }
             }
@@ -2692,6 +2693,7 @@ public class MultiActivity extends Activity {
         slot.infoLoading = true;
         new Thread(() -> {
             try {
+                AdbHelper.ensureAlive(App.mContext, serial);
                 String model = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.model"));
                 String brand = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.product.brand"));
                 String release = firstLine(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "getprop", "ro.build.version.release"));
@@ -4777,6 +4779,11 @@ public class MultiActivity extends Activity {
             }
         }
         return Scrcpy.LOCAL_IP + ":" + slot.localPort;
+    }
+
+    /** 画面是否经由本机 adb 转发。 */
+    private boolean usesAdbForward(Slot slot) {
+        return videoTarget(slot).startsWith(Scrcpy.LOCAL_IP + ":");
     }
 
     private void stopAll() {

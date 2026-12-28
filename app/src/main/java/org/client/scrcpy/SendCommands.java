@@ -132,6 +132,10 @@ public class SendCommands {
         boolean online = AdbHelper.isDeviceOnline(App.mContext, ip, port);
         Log.i("Scrcpy", "step: connect done, online=" + online);
         String serial = ip + ":" + port;
+        // 连接假死时先重连，后面的命令才发得出去
+        if (online) {
+            AdbHelper.ensureAlive(App.mContext, serial);
+        }
         // server 启动后会删掉自己的 jar，所以在被控端另存一份母本。
         // 主画面连接时推送母本；小窗直接在被控端复制，不再传输文件。
         boolean appWindow = devicePort != 7007;

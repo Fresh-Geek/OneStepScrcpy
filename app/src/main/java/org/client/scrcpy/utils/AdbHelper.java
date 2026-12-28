@@ -193,7 +193,7 @@ public class AdbHelper {
 
     private static volatile ResetListener resetListener;
 
-    /** 询问界面：这台手机是否正在投屏。 */
+    /** 询问界面：这台手机的画面是否正经由本机 adb 转发（直连的画面不算）。 */
     public interface StreamingCheck {
         boolean isStreaming(String serial);
     }
@@ -235,7 +235,7 @@ public class AdbHelper {
     }
 
     private static synchronized boolean resetDevice(Context context, String serial) {
-        // 被控端程序挂在 adb 连接上运行，正在投屏时断开 adb 会把画面一起掐掉
+        // 画面走 adb 转发时，断开 adb 会把画面一起掐掉
         StreamingCheck check = streamingCheck;
         if (check != null && check.isStreaming(serial)) {
             Log.w("Scrcpy", "adb slow but streaming, keep connection " + serial);
@@ -243,7 +243,7 @@ public class AdbHelper {
         }
         Long last = lastReset.get(serial);
         long now = android.os.SystemClock.elapsedRealtime();
-        if (last != null && now - last < 30_000) {
+        if (last != null && now - last < 10_000) {
             return true; // 刚重置过，避免多个线程反复断开
         }
         Log.w("Scrcpy", "adb reset " + serial);
@@ -257,6 +257,10 @@ public class AdbHelper {
             target = null;
         }
         adbCmd(context, "connect", serial);
+        // 刚连上时可能还在验证密钥，等它能执行命令再继续
+        for (int i = 0; i < 5 && !responds(context, serial); i++) {
+            android.os.SystemClock.sleep(300);
+        }
         lastReset.put(serial, android.os.SystemClock.elapsedRealtime());
         ResetListener listener = resetListener;
         if (listener != null) {
@@ -265,11 +269,33 @@ public class AdbHelper {
         return true;
     }
 
+    /** 能否在 3 秒内执行一条最简单的命令。 */
+    private static boolean responds(Context context, String serial) {
+        String out = adbCmd(context, true, 3_000, "-s", serial, "shell", "echo", "onestep-ok");
+        return out != null && out.contains("onestep-ok");
+    }
+
+    /**
+     * 有些设备组合下，adb 连接放一会儿就假死：列表里显示在线，命令却没有回应。
+     * 用之前先试一下，没回应就断开重连。
+     */
+    public static void ensureAlive(Context context, String serial) {
+        if (!responds(context, serial)) {
+            Log.w("Scrcpy", "adb not responding " + serial);
+            resetDevice(context, serial);
+        }
+    }
+
     public static String adbCmd(Context mContext, String... cmd) {
         return adbCmd(mContext, true, cmd);
     }
 
     private static String adbCmd(Context mContext, boolean checkKeyFile, String... cmd) {
+        return adbCmd(mContext, checkKeyFile, 0, cmd);
+    }
+
+    /** probeMs 大于 0 时只做探测：超时返回 null，不重置也不重试。 */
+    private static String adbCmd(Context mContext, boolean checkKeyFile, long probeMs, String... cmd) {
         if (cmd == null) {
             return "";
         }
@@ -292,7 +318,10 @@ public class AdbHelper {
         }
 
         File dir = mContext.getFilesDir();
-        String out = ExecUtil.adbCommend(cmds, env, dir, timeoutFor(cmd));
+        String out = ExecUtil.adbCommend(cmds, env, dir, probeMs > 0 ? probeMs : timeoutFor(cmd));
+        if (probeMs > 0) {
+            return out;
+        }
         if (out != null) {
             return out;
         }
