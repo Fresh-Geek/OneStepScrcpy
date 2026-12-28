@@ -237,6 +237,7 @@ public class MultiActivity extends Activity {
         static final int SETTINGS = 8;
         static final int APP_PHONE = 9;
         static final int APP_WINDOW = 10;
+        static final int RESTORE = 11;
 
         private int type;
         private final int color;
@@ -401,6 +402,17 @@ public class MultiActivity extends Activity {
                     rect.set(cx - s * 0.35f, cy - s * 0.3f, cx + s * 1.0f, cy + s * 1.0f);
                     canvas.drawRoundRect(rect, s * 0.25f, s * 0.25f, paint);
                     canvas.drawLine(cx - s * 0.35f, cy + s * 0.12f, cx + s * 1.0f, cy + s * 0.12f, paint);
+                    break;
+                }
+                case RESTORE: {
+                    // 四个向内收的直角：退出全屏
+                    float in = s * 0.3f;
+                    for (int dx = -1; dx <= 1; dx += 2) {
+                        for (int dy = -1; dy <= 1; dy += 2) {
+                            canvas.drawLine(cx + dx * in, cy + dy * in, cx + dx * s, cy + dy * in, paint);
+                            canvas.drawLine(cx + dx * in, cy + dy * in, cx + dx * in, cy + dy * s, paint);
+                        }
+                    }
                     break;
                 }
                 case SETTINGS:
@@ -726,7 +738,7 @@ public class MultiActivity extends Activity {
     /** 主窗口是否最大化（铺满整个屏幕）。 */
     private boolean maximized = false;
     private TextView maximizeButton;
-    private TextView restoreButton;
+    private IconButton restoreButton;
     private final int[] systemPadding = new int[4];
     private TextView topTitle;
     private TextView topSub;
@@ -1174,6 +1186,7 @@ public class MultiActivity extends Activity {
     private static String defaultLabel(int type) {
         switch (type) {
             case IconButton.BACK: return "返回";
+            case IconButton.RESTORE: return "恢复";
             case IconButton.HOME: return "首页";
             case IconButton.RECENTS: return "最近";
             case IconButton.VOL_UP: return "音量+";
@@ -1298,7 +1311,18 @@ public class MultiActivity extends Activity {
                                 ? findThumbnailAt(ev.getRawX(), ev.getRawY(), focusIndex) : -1;
                         dragging = false;
                         slot.frame.setTranslationY(0);
+                        // 松手在小窗口列最上面那格的上三分之一：切换左右布局，不对换
+                        boolean toSide = false;
                         if (target >= 0) {
+                            int[] stageLoc = new int[2];
+                            stage.getLocationOnScreen(stageLoc);
+                            toSide = ev.getRawY() < stageLoc[1] + thumbCellH / 3f;
+                        }
+                        if (toSide) {
+                            thumbOnRight = !thumbOnRight;
+                            slot.frame.setTranslationX(0);
+                            layoutStage();
+                        } else if (target >= 0) {
                             slot.frame.animate().translationX(0).setDuration(100)
                                     .withEndAction(() -> setFocus(target)).start();
                         } else {
@@ -2046,20 +2070,19 @@ public class MultiActivity extends Activity {
         return height;
     }
 
-    /** 最大化时在按键栏左侧加上恢复按钮，并去掉和画面之间的间距。 */
+    /** 最大化时把恢复按钮排在功能键的最后面，并去掉和画面之间的间距。 */
     private void dockToolBar(boolean dock) {
-        boolean docked = restoreButton != null && restoreButton.getParent() == toolBar;
+        LinearLayout keyRow = (LinearLayout) toolScroll.getChildAt(0);
+        boolean docked = restoreButton != null && restoreButton.getParent() == keyRow;
         if (dock == docked) return;
         if (dock) {
             if (restoreButton == null) {
-                restoreButton = toolButton("⤡\n恢复", v -> setMaximized(false));
-                restoreButton.setTextSize(barTextUnit(), 11);
+                restoreButton = iconButton(IconButton.RESTORE, v -> setMaximized(false));
                 restoreButton.setContentDescription("恢复原窗口大小");
             }
-            toolBar.addView(restoreButton, 0, new LinearLayout.LayoutParams(
-                    dp(52), LinearLayout.LayoutParams.MATCH_PARENT));
+            keyRow.addView(restoreButton, keyLp());
         } else {
-            toolBar.removeView(restoreButton);
+            keyRow.removeView(restoreButton);
         }
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) barWrap.getLayoutParams();
         lp.topMargin = dock ? 0 : dp(BAR_GAP_DP);
