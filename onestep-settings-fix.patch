@@ -1,0 +1,27 @@
+diff --git a/app/src/main/java/org/client/scrcpy/MultiActivity.java b/app/src/main/java/org/client/scrcpy/MultiActivity.java
+index 69670fe..9b76d3f 100644
+--- a/app/src/main/java/org/client/scrcpy/MultiActivity.java
++++ b/app/src/main/java/org/client/scrcpy/MultiActivity.java
+@@ -3779,7 +3779,7 @@ public class MultiActivity extends Activity {
+         showCardDialog("添加手机", content, "连接", () -> {
+             String addr = edit.getText().toString().trim();
+             if (changed[0]) saveDeviceSettings(addr, values);
+-            addPhone(slot, addr);
++            return addPhone(slot, addr);
+         });
+     }
+ 
+@@ -4364,11 +4364,12 @@ public class MultiActivity extends Activity {
+         final int[] values = loadDeviceSettings(phone.addr);
+         final boolean[] changed = {false};
+         showCardDialog("设备设置", deviceSettingsPanel(values, changed), "应用", () -> {
+-            if (!changed[0]) return;
++            if (!changed[0]) return true;
+             saveDeviceSettings(phone.addr, values);
+             for (Slot other : slots) {
+                 if (other == phone || (other.isApp && other.parent == phone)) reconnect(other);
+             }
++            return true;
+         });
+     }
+ 

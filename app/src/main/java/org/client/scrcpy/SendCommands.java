@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class SendCommands {
 
-    public final static int WAIT_TIME = 15000;
+    public final static int WAIT_TIME = 45000;
 
     public enum CmdStatus {
         SUCCESS,

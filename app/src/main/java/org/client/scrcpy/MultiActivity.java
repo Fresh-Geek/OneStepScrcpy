@@ -148,7 +148,7 @@ public class MultiActivity extends Activity {
     // 如果这样排下来左右空出的边超过屏幕宽度的这个比例，就改用"窗口横向铺满"的布局
     private static final float RATIO_LAYOUT_MAX_SIDE_MARGIN = 0.075f;
     // 超过这个时间还没连上，就显示“已断开或失败”，不再一直转圈
-    private static final long CONNECT_TIMEOUT_MS = 40_000;
+    private static final long CONNECT_TIMEOUT_MS = 60_000;
     // 应用独立窗口：被控手机上每个窗口的 server 监听端口 = 这个值 + 窗口编号
     private static final int APP_WINDOW_BASE_PORT = 7200;
     // 定位信息读取比较慢，间隔拉长一些
@@ -664,6 +664,7 @@ public class MultiActivity extends Activity {
         // Android 版本（API 级别），0 表示还不知道；以及这台手机是否已确认不能用小窗打开应用
         volatile int sdkInt = 0;
         volatile boolean noAppWindow = false;
+        int appRetries = 0;
         volatile boolean locLoading = false;
         // 应用窗口：在被控手机的虚拟屏幕上运行某个应用，作为独立的小窗口显示（不占用手机本身的屏幕）
         boolean isApp = false;
@@ -1513,6 +1514,7 @@ public class MultiActivity extends Activity {
     private boolean forwardTouchToPhone(Slot slot, View v, MotionEvent event) {
         Session session = slot.session;
         if (session == null) return false;
+        if (deviceSetting(slot.addr, 3) == 1) return true; // 仅观看
         boolean controllerLandscape = getResources().getConfiguration().orientation
                 == Configuration.ORIENTATION_LANDSCAPE;
         int rot = slot.rotation;
@@ -3052,11 +3054,19 @@ public class MultiActivity extends Activity {
      */
     private void fallbackAppWindow(Slot slot) {
         if (!slot.active || !slot.isApp) return;
+        if (slot.appRetries++ < 1) {
+            Log.i(TAG, "[slot" + slot.index + "] app window failed, retry");
+            Session old = slot.session;
+            slot.session = null;
+            if (old != null) old.stop();
+            slot.state = 1;
+            startConnection(slot);
+            return;
+        }
         Slot parent = slot.parent;
         String pkg = slot.appPkg;
-        if (parent != null) parent.noAppWindow = true;
         removePhoneNow(slot);
-        launchOnPhone(parent, pkg, "这台手机不支持用小窗打开应用，已关闭小窗，直接在手机上打开");
+        launchOnPhone(parent, pkg, "小窗打开失败（连接超时或出错），已直接在手机上打开，可以再试一次");
     }
 
     /** 点一下按钮，在"在被控手机上打开应用"和"在独立小窗口里打开应用"之间切换。 */
@@ -3142,6 +3152,7 @@ public class MultiActivity extends Activity {
         free.active = true;
         free.state = 1;
         free.retries = 0;
+        free.appRetries = 0;
         if (!slots[focusIndex].active) focusIndex = free.index;
         layoutStage();
         refreshTopBar();
@@ -3775,8 +3786,24 @@ public class MultiActivity extends Activity {
         scrollParams.topMargin = dp(10);
         content.addView(scroll, scrollParams);
 
-        showCardDialog("添加手机", content, "连接",
-                () -> addPhone(slot, edit.getText().toString().trim()));
+        // 高级设置默认收起，不改就沿用这台设备上次的设置
+        final int[] values = loadDeviceSettings(edit.getText().toString().trim());
+        final boolean[] changed = {false};
+        final LinearLayout advanced = deviceSettingsPanel(values, changed);
+        advanced.setVisibility(View.GONE);
+        TextView advancedToggle = toolButton("高级设置 ▾", v -> advanced.setVisibility(
+                advanced.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        advancedToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        advancedToggle.setMinHeight(dp(46));
+        details.addView(advancedToggle, 0, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+        details.addView(advanced, 1);
+
+        showCardDialog("添加手机", content, "连接", () -> {
+            String addr = edit.getText().toString().trim();
+            if (changed[0]) saveDeviceSettings(addr, values);
+            return addPhone(slot, addr);
+        });
     }
 
     // ---- Tailscale
@@ -4224,9 +4251,10 @@ public class MultiActivity extends Activity {
             return;
         }
         showMenuDialog(slotTitle(slot) + "  ·  " + slot.addr,
-                new String[]{"修改设备名称", "重新连接", "移除这台手机"}, which -> {
+                new String[]{"修改设备名称", "设备设置", "重新连接", "移除这台手机"}, which -> {
                     if (which == 0) editSlotName(slot);
-                    else if (which == 1) reconnect(slot);
+                    else if (which == 1) showDeviceSettings(slot);
+                    else if (which == 2) reconnect(slot);
                     else removePhone(slot);
                 });
     }
@@ -4259,53 +4287,113 @@ public class MultiActivity extends Activity {
         });
     }
 
+    /** 齿轮菜单：改名、重连、移除在窗口的名称栏长按菜单里，编辑应用在应用栏里，这里不再重复。 */
     private void showMainMenu() {
-        final Slot f = slots[focusIndex];
-        if (!f.active) {
-            showMenuDialog("设置", new String[]{"单设备连接设置"}, which -> openSingleDevicePage());
-            return;
-        }
-        if (f.isApp) {
-            showMenuDialog(slotTitle(f), new String[]{"重新打开应用", "关闭此窗口",
-                    "编辑所属手机的常用应用", "复制运行日志（反馈问题用）"}, which -> {
-                if (which == 0) reconnect(f);
-                else if (which == 1) removePhone(f);
-                else if (which == 2) showAppPicker();
-                else copyRuntimeLog();
+        final Slot f = phoneOf(slots[focusIndex]);
+        if (f == null || !f.active) {
+            showMenuDialog("设置", new String[]{"复制运行日志（反馈问题用）", "单设备连接设置"}, which -> {
+                if (which == 0) copyRuntimeLog();
+                else openSingleDevicePage();
             });
             return;
         }
-        showMenuDialog("设置", new String[]{"修改主窗口设备名称", "编辑主窗口手机的常用应用",
-                "重新连接主窗口手机", "移除主窗口手机", "重新连接全部手机",
+        showMenuDialog("设置", new String[]{"当前设备设置", "重新连接全部手机",
                 "复制运行日志（反馈问题用）", "单设备连接设置"}, which -> {
-            switch (which) {
-                case 0:
-                    editSlotName(f);
-                    break;
-                case 1:
-                    showAppPicker();
-                    break;
-                case 2:
-                    reconnect(f);
-                    break;
-                case 3:
-                    removePhone(f);
-                    break;
-                case 4:
-                    for (Slot other : slots) reconnect(other);
-                    break;
-                case 6:
-                    openSingleDevicePage();
-                    break;
-                default:
-                    copyRuntimeLog();
-                    break;
-            }
+            if (which == 0) showDeviceSettings(f);
+            else if (which == 1) {
+                for (Slot other : slots) reconnect(other);
+            } else if (which == 2) copyRuntimeLog();
+            else openSingleDevicePage();
         });
     }
 
     private void openSingleDevicePage() {
         startActivity(new android.content.Intent(this, MainActivity.class));
+    }
+
+    private Slot phoneOf(Slot slot) {
+        return slot.isApp && slot.parent != null ? slot.parent : slot;
+    }
+
+    // ------------------------------------------------------------- 每台设备的设置
+    private static final String[] SETTING_KEYS = {"size_", "bitrate_", "fps_", "view_only_"};
+    private static final String[] SETTING_NAMES = {"分辨率（最长边）", "码率", "帧率", "仅观看，不控制"};
+    private static final int[][] SETTING_VALUES = {
+            {800, MAX_SIZE, 1920, 2400},
+            {1024 * 1024, BIT_RATE, 4 * 1024 * 1024, 8 * 1024 * 1024},
+            {15, FRAME_RATE, 60},
+            {0, 1}};
+    private static final String[][] SETTING_LABELS = {
+            {"800", "1280", "1920", "2400"},
+            {"1 Mbps", "2 Mbps", "4 Mbps", "8 Mbps"},
+            {"15", "30", "60"},
+            {"关", "开"}};
+    private static final int[] SETTING_DEFAULTS = {MAX_SIZE, BIT_RATE, FRAME_RATE, 0};
+
+    private int deviceSetting(String addr, int key) {
+        return prefs.getInt(SETTING_KEYS[key] + addr, SETTING_DEFAULTS[key]);
+    }
+
+    private void saveDeviceSettings(String addr, int[] values) {
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        for (int i = 0; i < SETTING_KEYS.length; i++) {
+            editor.putInt(SETTING_KEYS[i] + addr, values[i]);
+        }
+        editor.apply();
+    }
+
+    private int[] loadDeviceSettings(String addr) {
+        int[] values = new int[SETTING_KEYS.length];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = deviceSetting(addr, i);
+        }
+        return values;
+    }
+
+    /** 每项一个按钮，点一下切换到下一个值；改过时 changed[0] 置为 true。 */
+    private LinearLayout deviceSettingsPanel(int[] values, boolean[] changed) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < SETTING_KEYS.length; i++) {
+            final int key = i;
+            final TextView row = toolButton("", null);
+            row.setTextColor(COLOR_INK);
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            row.setText(settingText(key, values[key]));
+            row.setOnClickListener(v -> {
+                int next = 0;
+                for (int j = 0; j < SETTING_VALUES[key].length; j++) {
+                    if (SETTING_VALUES[key][j] == values[key]) next = (j + 1) % SETTING_VALUES[key].length;
+                }
+                values[key] = SETTING_VALUES[key][next];
+                changed[0] = true;
+                row.setText(settingText(key, values[key]));
+            });
+            panel.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+        }
+        return panel;
+    }
+
+    private String settingText(int key, int value) {
+        String label = String.valueOf(value);
+        for (int j = 0; j < SETTING_VALUES[key].length; j++) {
+            if (SETTING_VALUES[key][j] == value) label = SETTING_LABELS[key][j];
+        }
+        return SETTING_NAMES[key] + "：" + label;
+    }
+
+    private void showDeviceSettings(final Slot phone) {
+        final int[] values = loadDeviceSettings(phone.addr);
+        final boolean[] changed = {false};
+        showCardDialog("设备设置", deviceSettingsPanel(values, changed), "应用", () -> {
+            if (!changed[0]) return true;
+            saveDeviceSettings(phone.addr, values);
+            for (Slot other : slots) {
+                if (other == phone || (other.isApp && other.parent == phone)) reconnect(other);
+            }
+            return true;
+        });
     }
 
     // ------------------------------------------------------------- 连接逻辑
@@ -4344,19 +4432,19 @@ public class MultiActivity extends Activity {
 
             Options options = new Options();
             options.setIp(Scrcpy.LOCAL_IP);
-            options.setMaxSize(MAX_SIZE);
-            options.setBitRate(BIT_RATE);
+            options.setMaxSize(deviceSetting(slot.addr, 0));
+            options.setBitRate(deviceSetting(slot.addr, 1));
             options.setTunnelForward(true);
             options.setEnableAudioForward(false); // 多路同时出声会很吵，先关掉
             options.setVideoCodec(Options.CODEC_H264);
-            options.setFrameRate(FRAME_RATE);
+            options.setFrameRate(deviceSetting(slot.addr, 2));
             if (slot.isApp) {
                 // 应用窗口：被控手机上新建一块虚拟屏幕，把应用开在上面，只镜像这块虚拟屏幕
                 options.setDevicePort(APP_WINDOW_BASE_PORT + slot.index);
                 options.setVirtualDisplay(true);
                 options.setStartApp(slot.appPkg);
                 options.setMaxSize(2400);                // K40S 上即原生 1080x2400
-                options.setBitRate(BIT_RATE * 2);        // 分辨率变大，码率一起提高
+                options.setBitRate(deviceSetting(slot.addr, 1) * 2);        // 分辨率变大，码率一起提高
             }
 
             SendCommands send = new SendCommands();
