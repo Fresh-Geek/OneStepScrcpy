@@ -745,6 +745,15 @@ public class MultiActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // adb 重置会结束被控端服务，已经连上的窗口需要重新连接
+        AdbHelper.setResetListener(serial -> runOnUiThread(() -> {
+            for (Slot slot : slots) {
+                if (slot != null && slot.active && isConnected(slot)
+                        && (serial == null || serial.equals(slot.addr))) {
+                    reconnect(slot);
+                }
+            }
+        }));
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         for (int i = 0; i < SLOT_COUNT; i++) {
@@ -777,6 +786,7 @@ public class MultiActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        AdbHelper.setResetListener(null);
         getWindow().getDecorView().removeCallbacks(statusTicker);
         iconLoader.shutdown();
         stopAll();
@@ -1741,6 +1751,8 @@ public class MultiActivity extends Activity {
         double aCoef = CELL_ASPECT + CELL_ASPECT / 3.0;
         double bCoef = -CELL_ASPECT * (handleH + 2 * padFA) + 2 * padFA + gapA
                 - CELL_ASPECT * 2 * padTA + 2 * padTA;
+        // 名称栏单独占高度（主窗口 24dp，小窗口 20dp），画面区域仍保持 20:9
+        bCoef -= CELL_ASPECT * (dp(24) + dp(20));
         int hcA = Math.min((int) Math.floor((rw - bCoef) / aCoef), rh - minTopA);
         hcA = Math.max(dp(180), (hcA / 3) * 3);
         int mainWA = (int) Math.round(CELL_ASPECT * (hcA - handleH - 2 * padFA) + 2 * padFA);
@@ -4343,6 +4355,8 @@ public class MultiActivity extends Activity {
                 options.setDevicePort(APP_WINDOW_BASE_PORT + slot.index);
                 options.setVirtualDisplay(true);
                 options.setStartApp(slot.appPkg);
+                options.setMaxSize(2400);                // K40S 上即原生 1080x2400
+                options.setBitRate(BIT_RATE * 2);        // 分辨率变大，码率一起提高
             }
 
             SendCommands send = new SendCommands();
@@ -4401,15 +4415,14 @@ public class MultiActivity extends Activity {
     /**
      * 局域网和 Tailscale 地址直接连被控端的端口，画面和触摸不经过本机 adb 转发；
      * 其他地址仍走 adb。注意：局域网直连没有加密，只应在可信任的网络里使用。
-     * 小窗一律走 adb。
      */
     private String videoTarget(Slot slot) {
         if (slot.addr != null) {
             String host = slot.addr.split(":")[0];
             boolean lan = host.matches("(10\\.\\d+|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.\\d+\\.\\d+");
             boolean tailscale = DeviceScanner.isTailscaleIp(host);
-            if (!slot.isApp && (lan || tailscale)) {
-                return host + ":7007";
+            if (lan || tailscale) {
+                return host + ":" + (slot.isApp ? APP_WINDOW_BASE_PORT + slot.index : 7007);
             }
         }
         return Scrcpy.LOCAL_IP + ":" + slot.localPort;

@@ -118,7 +118,8 @@ public class ExecUtil {
         return "";
     }
 
-    public static String adbCommend(String[] cmd, Map<String, String> env, File workDir) {
+    /** timeoutMs 大于 0 时，超时返回 null 并结束进程。 */
+    public static String adbCommend(String[] cmd, Map<String, String> env, File workDir, long timeoutMs) {
         Process process = null;
         DataOutputStream os = null;
         try {
@@ -136,7 +137,11 @@ public class ExecUtil {
             StringBuilder errorMsg = new StringBuilder();
             Thread outThread = drainAsync(process.getInputStream(), successMsg, false);
             Thread errThread = drainAsync(process.getErrorStream(), errorMsg, true);
-            process.waitFor();
+            if (timeoutMs <= 0) {
+                process.waitFor();
+            } else if (!waitWithTimeout(process, timeoutMs)) {
+                return null; // finally 里会结束进程
+            }
             outThread.join(2000);
             errThread.join(2000);
             return successMsg.toString();
@@ -155,6 +160,22 @@ public class ExecUtil {
             }
         }
         return "";
+    }
+
+    /** minSdk 24 没有带超时的 waitFor，这里轮询 exitValue。 */
+    private static boolean waitWithTimeout(Process process, long timeoutMs) throws InterruptedException {
+        long end = System.currentTimeMillis() + timeoutMs;
+        while (true) {
+            try {
+                process.exitValue();
+                return true;
+            } catch (IllegalThreadStateException running) {
+                if (System.currentTimeMillis() >= end) {
+                    return false;
+                }
+                Thread.sleep(20);
+            }
+        }
     }
 
     private static Thread drainAsync(InputStream stream, StringBuilder sink, boolean logAll) {

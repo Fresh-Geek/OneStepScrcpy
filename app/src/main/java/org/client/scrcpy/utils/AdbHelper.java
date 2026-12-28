@@ -186,6 +186,67 @@ public class AdbHelper {
         return false;
     }
 
+    /** 连接被重置后通知界面重连；参数为 null 表示所有手机。 */
+    public interface ResetListener {
+        void onReset(String serial);
+    }
+
+    private static volatile ResetListener resetListener;
+    private static final java.util.Map<String, Long> lastReset = new java.util.HashMap<>();
+
+    public static void setResetListener(ResetListener listener) {
+        resetListener = listener;
+    }
+
+    /** 0 表示不限时（被控端服务要一直运行）。 */
+    private static long timeoutFor(String[] cmd) {
+        for (String part : cmd) {
+            if ("app_process".equals(part)) {
+                return 0;
+            }
+        }
+        String verb = cmd.length > 2 && "-s".equals(cmd[0]) ? cmd[2] : cmd.length > 0 ? cmd[0] : "";
+        switch (verb) {
+            case "connect":
+            case "disconnect":
+            case "devices":
+                return 5_000;
+            case "shell":
+            case "forward":
+                return 10_000;
+            case "push":
+                return 30_000;
+            case "pull":
+                return 120_000;
+            default:
+                return 0;
+        }
+    }
+
+    private static synchronized void resetDevice(Context context, String serial) {
+        Long last = lastReset.get(serial);
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (last != null && now - last < 30_000) {
+            return; // 刚重置过，避免多个线程反复断开
+        }
+        Log.w("Scrcpy", "adb reset " + serial);
+        String target = serial;
+        long start = now;
+        adbCmd(context, "disconnect", serial);
+        if (android.os.SystemClock.elapsedRealtime() - start >= 5_000) {
+            // 连 disconnect 都没返回，说明本机 adb 服务卡住了
+            adbCmd(context, "kill-server");
+            adbCmd(context, "start-server");
+            target = null;
+        }
+        adbCmd(context, "connect", serial);
+        lastReset.put(serial, android.os.SystemClock.elapsedRealtime());
+        ResetListener listener = resetListener;
+        if (listener != null) {
+            listener.onReset(target);
+        }
+    }
+
     public static String adbCmd(Context mContext, String... cmd) {
         return adbCmd(mContext, true, cmd);
     }
@@ -212,7 +273,25 @@ public class AdbHelper {
             genKeyFile(mContext);
         }
 
-        return ExecUtil.adbCommend(cmds, env, mContext.getFilesDir());
+        File dir = mContext.getFilesDir();
+        String out = ExecUtil.adbCommend(cmds, env, dir, timeoutFor(cmd));
+        if (out != null) {
+            return out;
+        }
+        String verb = cmd.length > 2 && "-s".equals(cmd[0]) ? cmd[2] : "";
+        Log.w("Scrcpy", "adb timeout: " + String.join(" ", cmd));
+        // 只有针对某台手机的短命令超时才重置连接；拉大文件慢不代表卡死
+        if (!"shell".equals(verb) && !"push".equals(verb) && !"forward".equals(verb)) {
+            return "";
+        }
+        resetDevice(mContext, cmd[1]);
+        // 重启、按键这类命令可能已经执行过，不重复执行
+        if (cmd.length > 3 && ("input".equals(cmd[3]) || "reboot".equals(cmd[3]))) {
+            return "";
+        }
+        out = ExecUtil.adbCommend(cmds, env, dir, timeoutFor(cmd));
+        Log.i("Scrcpy", "adb retry " + (out == null ? "timeout" : "done"));
+        return out == null ? "" : out;
     }
 
     public static void runCustomAdbCommand(Context mContext, String commandLine, ExecUtil.AdbOutputListener listener) {
