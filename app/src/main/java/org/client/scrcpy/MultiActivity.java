@@ -717,6 +717,9 @@ public class MultiActivity extends Activity {
     /** 主窗口是否最大化（铺满整个屏幕）。 */
     private boolean maximized = false;
     private TextView maximizeButton;
+    private TextView restoreButton;
+    private ViewGroup.LayoutParams toolBarHomeLp;
+    private final int[] systemPadding = new int[4];
     private TextView topTitle;
     private TextView topSub;
     private IconButton orientBtn;
@@ -820,7 +823,11 @@ public class MultiActivity extends Activity {
             if (bottom > 0 && bottom <= dp(32)) {
                 bottom = Math.max(0, bottom - dp(10));
             }
-            v.setPadding(left, topInset, right, bottom);
+            systemPadding[0] = left;
+            systemPadding[1] = topInset;
+            systemPadding[2] = right;
+            systemPadding[3] = bottom;
+            if (!maximized) v.setPadding(left, topInset, right, bottom);
             // 进入、退出全屏时只有留白变化，需要重新排版
             v.post(this::layoutStage);
             return insets;
@@ -1746,6 +1753,12 @@ public class MultiActivity extends Activity {
         if (dragging || rootView == null) {
             return;
         }
+        // 最大化时不给状态栏、摄像头区域留白
+        if (maximized && slots[focusIndex].active) {
+            rootView.setPadding(0, 0, 0, 0);
+        } else {
+            rootView.setPadding(systemPadding[0], systemPadding[1], systemPadding[2], systemPadding[3]);
+        }
         int rw = rootView.getWidth() - rootView.getPaddingLeft() - rootView.getPaddingRight();
         int rh = innerHeight();
         if (rw <= 0 || rh <= 0) {
@@ -1760,6 +1773,7 @@ public class MultiActivity extends Activity {
             applySystemBars();
         }
         topWrap.setVisibility(maximized ? View.GONE : View.VISIBLE);
+        dockToolBar(maximized);
         if (maximized) {
             layoutMaximized(focus, rw, rh);
             return;
@@ -1937,7 +1951,9 @@ public class MultiActivity extends Activity {
 
     /** 最大化：主窗口占满屏幕，其他窗口和顶部三行暂时隐藏（连接不断开）。 */
     private void layoutMaximized(Slot focus, int rw, int rh) {
-        setHeight(stage, rh);
+        int barH = dp(64);
+        int stageH = rh - barH;
+        setHeight(stage, stageH);
         for (Slot other : slots) {
             if (other != focus) {
                 other.frame.setVisibility(View.GONE);
@@ -1945,25 +1961,45 @@ public class MultiActivity extends Activity {
             }
         }
         thumbBar.setVisibility(View.GONE);
-        place(focus, 0, 0, rw, rh, true);
-        // 按钮放在左侧中间，半透明，尽量少挡画面
-        updateMaximizeButton(focus, 0, rh / 2 - dp(22));
+        place(focus, 0, 0, rw, stageH, true);
+        maximizeButton.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             focus.frame.setSystemGestureExclusionRects(Collections.singletonList(
-                    new Rect(0, 0, rw, rh)));
+                    new Rect(0, 0, rw, stageH)));
         }
     }
 
     private void updateMaximizeButton(Slot focus, int x, int y) {
         maximizeButton.setVisibility(focus.active ? View.VISIBLE : View.GONE);
-        maximizeButton.setText(maximized ? "⤡" : "⤢");
-        maximizeButton.setContentDescription(maximized ? "恢复原窗口大小" : "窗口最大化");
-        maximizeButton.setBackground(maximized ? roundedBg(0x66000000) : null);
+        maximizeButton.setText("⤢");
+        maximizeButton.setContentDescription("窗口最大化");
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(44), dp(44));
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.leftMargin = x;
         lp.topMargin = y;
         maximizeButton.setLayoutParams(lp);
+    }
+
+    /** 最大化时把按键栏移到屏幕最下方并加上恢复按钮，恢复时放回原处。 */
+    private void dockToolBar(boolean dock) {
+        boolean docked = toolBar.getParent() == rootView;
+        if (dock == docked) return;
+        ((ViewGroup) toolBar.getParent()).removeView(toolBar);
+        if (dock) {
+            toolBarHomeLp = toolBar.getLayoutParams();
+            if (restoreButton == null) {
+                restoreButton = toolButton("⤡\n恢复", v -> setMaximized(false));
+                restoreButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                restoreButton.setContentDescription("恢复原窗口大小");
+            }
+            toolBar.addView(restoreButton, 0, new LinearLayout.LayoutParams(
+                    dp(52), LinearLayout.LayoutParams.MATCH_PARENT));
+            rootView.addView(toolBar, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(64)));
+        } else {
+            toolBar.removeView(restoreButton);
+            topFront.addView(toolBar, 1, toolBarHomeLp);
+        }
     }
 
     private void setMaximized(boolean value) {
@@ -2070,7 +2106,7 @@ public class MultiActivity extends Activity {
      * 手机画面按它自己的宽高比缩放（不变形）、按用户选的角度旋转后居中，多出来的部分是黑边。
      */
     private void place(Slot slot, int cx, int cy, int cw, int ch, boolean focused) {
-        int pad = focused ? dp(2) : dp(1);
+        int pad = maximized ? 0 : focused ? dp(2) : dp(1);
         int handleH = focused && !maximized ? dp(HANDLE_HEIGHT_DP) : 0;
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cw, ch);
@@ -2124,6 +2160,8 @@ public class MultiActivity extends Activity {
         slot.laidH = r[1];
         slot.frame.setBackground(roundedBg(focused ? COLOR_FOCUS : COLOR_THUMB));
         slot.frame.setElevation(dp(focused ? 2 : 1));
+        slot.frame.setClipToOutline(!maximized);
+        if (maximized) slot.frame.setBackgroundColor(Color.BLACK);
         slot.statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, focused ? 12 : 10);
     }
 
@@ -3877,7 +3915,8 @@ public class MultiActivity extends Activity {
         // 高级设置默认收起，不改就沿用这台设备上次的设置
         final int[] values = loadDeviceSettings(edit.getText().toString().trim());
         final boolean[] changed = {false};
-        final LinearLayout advanced = deviceSettingsPanel(values, changed);
+        final String[] encoder = {deviceEncoder(edit.getText().toString().trim())};
+        final LinearLayout advanced = deviceSettingsPanel(values, changed, encoder);
         advanced.setVisibility(View.GONE);
         TextView advancedToggle = toolButton("高级设置 ▾", v -> advanced.setVisibility(
                 advanced.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
@@ -3889,7 +3928,10 @@ public class MultiActivity extends Activity {
 
         showCardDialog("添加手机", content, "连接", () -> {
             String addr = edit.getText().toString().trim();
-            if (changed[0]) saveDeviceSettings(addr, values);
+            if (changed[0]) {
+                saveDeviceSettings(addr, values);
+                prefs.edit().putString("encoder_" + addr, encoder[0]).apply();
+            }
             return addPhone(slot, addr);
         });
     }
@@ -4404,19 +4446,36 @@ public class MultiActivity extends Activity {
     }
 
     // ------------------------------------------------------------- 每台设备的设置
-    private static final String[] SETTING_KEYS = {"size_", "bitrate_", "fps_", "view_only_"};
-    private static final String[] SETTING_NAMES = {"分辨率（最长边）", "码率", "帧率", "仅观看，不控制"};
+    private static final String[] SETTING_KEYS = {"size_", "bitrate_", "fps_", "view_only_", "codec_", "audio_"};
+    private static final String[] SETTING_NAMES = {"分辨率（最长边）", "码率", "帧率", "仅观看，不控制", "编码格式", "声音"};
     private static final int[][] SETTING_VALUES = {
             {800, MAX_SIZE, 1920, 2400},
             {1024 * 1024, BIT_RATE, 4 * 1024 * 1024, 8 * 1024 * 1024},
             {15, FRAME_RATE, 60},
+            {0, 1},
+            {0, 1},
             {0, 1}};
     private static final String[][] SETTING_LABELS = {
             {"800", "1280", "1920", "2400"},
             {"1 Mbps", "2 Mbps", "4 Mbps", "8 Mbps"},
             {"15", "30", "60"},
+            {"关", "开"},
+            {"H.264", "H.265"},
             {"关", "开"}};
-    private static final int[] SETTING_DEFAULTS = {MAX_SIZE, BIT_RATE, FRAME_RATE, 0};
+    private static final int[] SETTING_DEFAULTS = {MAX_SIZE, BIT_RATE, FRAME_RATE, 0, 0, 0};
+
+    private String deviceCodec(String addr) {
+        return deviceSetting(addr, 4) == 1 ? Options.CODEC_H265 : Options.CODEC_H264;
+    }
+
+    private String deviceEncoder(String addr) {
+        return prefs.getString("encoder_" + addr, "");
+    }
+
+    /** 声音只在手机主画面上转发，应用小窗不出声，避免重复播放。 */
+    private boolean deviceAudio(Slot slot) {
+        return !slot.isApp && deviceSetting(slot.addr, 5) == 1;
+    }
 
     private int deviceSetting(String addr, int key) {
         return prefs.getInt(SETTING_KEYS[key] + addr, SETTING_DEFAULTS[key]);
@@ -4439,7 +4498,7 @@ public class MultiActivity extends Activity {
     }
 
     /** 每项一个按钮，点一下切换到下一个值；改过时 changed[0] 置为 true。 */
-    private LinearLayout deviceSettingsPanel(int[] values, boolean[] changed) {
+    private LinearLayout deviceSettingsPanel(int[] values, boolean[] changed, String[] encoder) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         for (int i = 0; i < SETTING_KEYS.length; i++) {
@@ -4460,6 +4519,25 @@ public class MultiActivity extends Activity {
             panel.addView(row, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
         }
+        final EditText encoderEdit = styledEdit("指定编码器（留空为默认）");
+        encoderEdit.setText(encoder[0]);
+        encoderEdit.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+                encoder[0] = text.toString().trim();
+                changed[0] = true;
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable text) {
+            }
+        });
+        panel.addView(encoderEdit, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return panel;
     }
 
@@ -4474,9 +4552,11 @@ public class MultiActivity extends Activity {
     private void showDeviceSettings(final Slot phone) {
         final int[] values = loadDeviceSettings(phone.addr);
         final boolean[] changed = {false};
-        showCardDialog("设备设置", deviceSettingsPanel(values, changed), "应用", () -> {
+        final String[] encoder = {deviceEncoder(phone.addr)};
+        showCardDialog("设备设置", deviceSettingsPanel(values, changed, encoder), "应用", () -> {
             if (!changed[0]) return true;
             saveDeviceSettings(phone.addr, values);
+            prefs.edit().putString("encoder_" + phone.addr, encoder[0]).apply();
             for (Slot other : slots) {
                 if (other == phone || (other.isApp && other.parent == phone)) reconnect(other);
             }
@@ -4523,8 +4603,9 @@ public class MultiActivity extends Activity {
             options.setMaxSize(deviceSetting(slot.addr, 0));
             options.setBitRate(deviceSetting(slot.addr, 1));
             options.setTunnelForward(true);
-            options.setEnableAudioForward(false); // 多路同时出声会很吵，先关掉
-            options.setVideoCodec(Options.CODEC_H264);
+            options.setEnableAudioForward(deviceAudio(slot));
+            options.setVideoCodec(deviceCodec(slot.addr));
+            options.setVideoEncoder(deviceEncoder(slot.addr));
             options.setFrameRate(deviceSetting(slot.addr, 2));
             if (slot.isApp) {
                 // 应用窗口：被控手机上新建一块虚拟屏幕，把应用开在上面，只镜像这块虚拟屏幕
@@ -4585,7 +4666,8 @@ public class MultiActivity extends Activity {
         slot.state = 1;
         String target = videoTarget(slot);
         Log.i(TAG, "[slot" + slot.index + "] video socket -> " + target);
-        session.start(surface, target, slot.surfaceH, slot.surfaceW, 50, false);
+        session.start(surface, target, slot.surfaceH, slot.surfaceW, 50,
+                deviceAudio(slot), deviceCodec(slot.addr));
     }
 
     /**
