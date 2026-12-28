@@ -776,11 +776,19 @@ public class MultiActivity extends Activity {
         AdbHelper.setResetListener(serial -> runOnUiThread(() -> {
             for (Slot slot : slots) {
                 if (slot != null && slot.active && isConnected(slot)
-                        && (serial == null || serial.equals(slot.addr))) {
+                        && (serial == null || serial.equals(slot.serial))) {
                     reconnect(slot);
                 }
             }
         }));
+        AdbHelper.setStreamingCheck(serial -> {
+            for (Slot slot : slots) {
+                if (slot != null && slot.active && serial.equals(slot.serial) && isConnected(slot)) {
+                    return true;
+                }
+            }
+            return false;
+        });
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         for (int i = 0; i < SLOT_COUNT; i++) {
@@ -814,6 +822,7 @@ public class MultiActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         AdbHelper.setResetListener(null);
+        AdbHelper.setStreamingCheck(null);
         getWindow().getDecorView().removeCallbacks(statusTicker);
         iconLoader.shutdown();
         stopAll();

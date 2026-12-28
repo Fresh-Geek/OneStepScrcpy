@@ -192,6 +192,17 @@ public class AdbHelper {
     }
 
     private static volatile ResetListener resetListener;
+
+    /** 询问界面：这台手机是否正在投屏。 */
+    public interface StreamingCheck {
+        boolean isStreaming(String serial);
+    }
+
+    private static volatile StreamingCheck streamingCheck;
+
+    public static void setStreamingCheck(StreamingCheck check) {
+        streamingCheck = check;
+    }
     private static final java.util.Map<String, Long> lastReset = new java.util.HashMap<>();
 
     public static void setResetListener(ResetListener listener) {
@@ -223,11 +234,17 @@ public class AdbHelper {
         }
     }
 
-    private static synchronized void resetDevice(Context context, String serial) {
+    private static synchronized boolean resetDevice(Context context, String serial) {
+        // 被控端程序挂在 adb 连接上运行，正在投屏时断开 adb 会把画面一起掐掉
+        StreamingCheck check = streamingCheck;
+        if (check != null && check.isStreaming(serial)) {
+            Log.w("Scrcpy", "adb slow but streaming, keep connection " + serial);
+            return false;
+        }
         Long last = lastReset.get(serial);
         long now = android.os.SystemClock.elapsedRealtime();
         if (last != null && now - last < 30_000) {
-            return; // 刚重置过，避免多个线程反复断开
+            return true; // 刚重置过，避免多个线程反复断开
         }
         Log.w("Scrcpy", "adb reset " + serial);
         String target = serial;
@@ -245,6 +262,7 @@ public class AdbHelper {
         if (listener != null) {
             listener.onReset(target);
         }
+        return true;
     }
 
     public static String adbCmd(Context mContext, String... cmd) {
@@ -284,7 +302,9 @@ public class AdbHelper {
         if (!"shell".equals(verb) && !"push".equals(verb) && !"forward".equals(verb)) {
             return "";
         }
-        resetDevice(mContext, cmd[1]);
+        if (!resetDevice(mContext, cmd[1])) {
+            return "";
+        }
         // 重启、按键这类命令可能已经执行过，不重复执行
         if (cmd.length > 3 && ("input".equals(cmd[3]) || "reboot".equals(cmd[3]))) {
             return "";
