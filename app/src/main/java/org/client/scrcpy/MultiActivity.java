@@ -874,7 +874,7 @@ public class MultiActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         // 整体背景：浅蓝渐变，卡片是半透明的白色玻璃质感
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{COLOR_BG, COLOR_BG}));
+                new int[]{0xFF12241A, 0xFF0D1913}));
         root.setPadding(0, 0, 0, 0);
         // 自己处理系统栏留白：手势导航时底部只有一条很细的横条，让窗口往下多伸一点，不浪费这块空间
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -956,6 +956,7 @@ public class MultiActivity extends Activity {
         FrameLayout card = new FrameLayout(this);
         infoCard = card;
         card.setBackground(glassBg(16));
+        card.setForeground(glow(16, SOFT_GLOW));
         card.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         card.setClipToOutline(true);
         card.setElevation(0);
@@ -1028,6 +1029,7 @@ public class MultiActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(3), dp(4), dp(3));
         bar.setBackground(glassBg(16));
+        bar.setForeground(glow(16, SOFT_GLOW));
         bar.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         bar.setElevation(0);
         HorizontalScrollView keyScroll = new HorizontalScrollView(this);
@@ -1064,6 +1066,7 @@ public class MultiActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT));
         appRow.setPadding(dp(8), 0, dp(8), 0);
         scroll.setBackground(glassBg(16));
+        scroll.setForeground(glow(16, SOFT_GLOW));
         scroll.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         scroll.setClipToOutline(true);
         scroll.setElevation(0);
@@ -1076,6 +1079,7 @@ public class MultiActivity extends Activity {
         infoBack.setGravity(Gravity.TOP);
         infoBack.setPadding(dp(10), dp(8), dp(10), dp(7));
         infoBack.setBackground(glassBg(16));
+        infoBack.setForeground(glow(16, SOFT_GLOW));
         infoBack.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         infoBack.setElevation(0);
         infoBack.setTranslationX(0);
@@ -4745,8 +4749,14 @@ public class MultiActivity extends Activity {
 
     // ------------------------------------------------------------- 发光效果
     /** 几层越往里越淡的描边叠出微弱的内发光。 */
+    private static final int[] STRONG_GLOW = {0xE0, 0x55, 0x30, 0x18, 0x0A};
+    private static final int[] SOFT_GLOW = {0x4D, 0x1C, 0x0D};
+
     private android.graphics.drawable.Drawable glow(int radiusDp) {
-        int[] alpha = {0xE0, 0x55, 0x30, 0x18, 0x0A};
+        return glow(radiusDp, STRONG_GLOW);
+    }
+
+    private android.graphics.drawable.Drawable glow(int radiusDp, int[] alpha) {
         android.graphics.drawable.Drawable[] layers = new android.graphics.drawable.Drawable[alpha.length];
         for (int i = 0; i < alpha.length; i++) {
             GradientDrawable ring = new GradientDrawable();
