@@ -65,18 +65,13 @@ public class SendCommands {
     private CmdStatus sendAdbCommandsLocked(Context context, final String ip, int port, int forwardport, Options options) {
         AtomicReference<CmdStatus> status = new AtomicReference<>(CmdStatus.RUNNING);
 
-        List<String> cmdList = new ArrayList<>();
-        Collections.addAll(cmdList,
-                "-s", ip + ":" + port,
-                "shell",
-                " CLASSPATH=/data/local/tmp/scrcpy-server.jar",
-                "app_process",
-                "/",
-                "org.server.scrcpy.Server"
-        );
-        Collections.addAll(cmdList, options.optionsToArgs());
-        cmdList.add(";");
-        String[] commands = cmdList.toArray(new String[0]);
+        // 被控端程序放到后台运行：启动命令马上返回，不长期占用 adb 连接。
+        // 它的输出写到被控端的日志文件里，方便排查。
+        String serverCommand = "CLASSPATH=/data/local/tmp/scrcpy-server.jar"
+                + " nohup app_process / org.server.scrcpy.Server "
+                + TextUtils.join(" ", options.optionsToArgs())
+                + " >/data/local/tmp/onestep-server-" + options.getDevicePort() + ".log 2>&1 </dev/null &";
+        String[] commands = {"-s", ip + ":" + port, "shell", serverCommand};
 
         ThreadUtils.execute(() -> {
             try {
