@@ -41,12 +41,12 @@ public final class Sonner {
         card.setTag(TAG);
         card.setText(msg);
         card.setTextSize(14);
-        card.setTextColor(0xFFDDE4DD);
+        card.setTextColor(0xFF16253B);
         card.setPadding((int) (16 * d), (int) (14 * d), (int) (16 * d), (int) (14 * d));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF242C27);
+        bg.setColor(0xFFFFFFFF);
         bg.setCornerRadius(12 * d);
-        bg.setStroke((int) d, 0xFF3C4A42);
+        bg.setStroke((int) d, 0xFFD3E0F3);
         card.setBackground(bg);
         card.setElevation(8 * d);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(

@@ -74,7 +74,10 @@ public class CommandPacket extends MediaPacket<CommandPacket> {
 
     public enum CmdType {
 
-        JSON_EXTRA_CMD((byte) 0), VIDEO_NEW_KEY_FRAME((byte) 1);
+        JSON_EXTRA_CMD((byte) 0), VIDEO_NEW_KEY_FRAME((byte) 1),
+        SET_CLIPBOARD((byte) 2), GET_CLIPBOARD((byte) 3),
+        CLIPBOARD_TEXT((byte) 4), CLIPBOARD_ACK((byte) 5),
+        GET_THUMBNAIL((byte) 6), THUMBNAIL((byte) 7);
 
         private byte type;
 

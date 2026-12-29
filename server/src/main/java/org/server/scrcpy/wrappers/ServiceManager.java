@@ -16,6 +16,7 @@ public final class ServiceManager {
     private static PowerManager powerManager;
 
     private static ActivityManager activityManager;
+    private static ClipboardManager clipboardManager;
 
     static {
         try {
@@ -65,6 +66,13 @@ public final class ServiceManager {
             powerManager = new PowerManager(getService("power", "android.os.IPowerManager"));
         }
         return powerManager;
+    }
+
+    public static ClipboardManager getClipboardManager() {
+        if (clipboardManager == null) {
+            clipboardManager = new ClipboardManager(getService("clipboard", "android.content.IClipboard"));
+        }
+        return clipboardManager;
     }
 
     public static ActivityManager getActivityManager() {

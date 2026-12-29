@@ -21,9 +21,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.nio.charset.StandardCharsets;
 
 
 /**
@@ -66,6 +69,23 @@ public class Session {
     private volatile boolean socket_status = false;
 
     private String videoMimeType = "video/avc";
+
+    /** 剪贴板请求结果：ok=false 时 text 是失败原因。回调在网络线程触发。 */
+    public interface ClipboardCallback {
+        void onResult(boolean ok, String text);
+    }
+
+    private volatile ClipboardCallback pendingClipboardGet;
+    private volatile ClipboardCallback pendingClipboardSet;
+
+    /** 缩略图请求结果：ok 时 jpeg 是小图字节。回调在网络线程触发。 */
+    public interface ThumbnailCallback {
+        void onResult(boolean ok, byte[] jpeg);
+    }
+
+    private final ConcurrentHashMap<Integer, ThumbnailCallback> pendingThumbnails =
+            new ConcurrentHashMap<>();
+    private final AtomicInteger nextThumbnailId = new AtomicInteger(1);
 
     private volatile DataInputStream socketInputStream = null;
     private volatile DataOutputStream socketOutputStream = null;
@@ -464,11 +484,111 @@ public class Session {
      * 请求关键帧
      */
     public boolean requestNewKeyFrame() throws IOException {
-        if (running.get() && socketOutputStream != null) {
-            socketOutputStream.write(CommandPacket.toArray(MediaPacket.Type.COMMAND, CommandPacket.CmdType.VIDEO_NEW_KEY_FRAME, new byte[0]));
-            return true;
+        return sendCommand(CommandPacket.CmdType.VIDEO_NEW_KEY_FRAME, new byte[0]);
+    }
+
+    /** 命令包整包加锁写，和触控事件队列的写入不交错。 */
+    private boolean sendCommand(CommandPacket.CmdType type, byte[] data) {
+        DataOutputStream out = socketOutputStream;
+        if (!running.get() || out == null) {
+            return false;
         }
-        return false;
+        try {
+            synchronized (out) {
+                out.write(CommandPacket.toArray(MediaPacket.Type.COMMAND, type, data));
+                out.flush();
+            }
+            return true;
+        } catch (IOException e) {
+            Log.w("Scrcpy", "send command failed: " + e);
+            return false;
+        }
+    }
+
+    /** 读取被控手机剪贴板文字，结果经 callback 返回（网络线程）。 */
+    public boolean requestClipboard(ClipboardCallback callback) {
+        pendingClipboardGet = callback;
+        if (!sendCommand(CommandPacket.CmdType.GET_CLIPBOARD, new byte[0])) {
+            pendingClipboardGet = null;
+            return false;
+        }
+        return true;
+    }
+
+    /** 把文字写进被控手机剪贴板，结果经 callback 返回（网络线程）。 */
+    public boolean sendClipboard(String text, ClipboardCallback callback) {
+        pendingClipboardSet = callback;
+        if (!sendCommand(CommandPacket.CmdType.SET_CLIPBOARD,
+                text.getBytes(StandardCharsets.UTF_8))) {
+            pendingClipboardSet = null;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 请求被控手机上某个文件的缩略图（server 端采样解码后回传 JPEG 小图，
+     * 不拉原图）。返回请求 id，-1 表示命令没发出去；旧 server 不认识该命令时
+     * 不会回复，调用方需自己做超时并 cancelThumbnail。
+     */
+    public int requestThumbnail(String path, int maxEdge, ThumbnailCallback callback) {
+        int id = nextThumbnailId.getAndIncrement();
+        byte[] pathBytes = path.getBytes(StandardCharsets.UTF_8);
+        byte[] data = new byte[6 + pathBytes.length];
+        data[0] = (byte) (id >>> 24);
+        data[1] = (byte) (id >>> 16);
+        data[2] = (byte) (id >>> 8);
+        data[3] = (byte) id;
+        data[4] = (byte) (maxEdge >>> 8);
+        data[5] = (byte) maxEdge;
+        System.arraycopy(pathBytes, 0, data, 6, pathBytes.length);
+        pendingThumbnails.put(id, callback);
+        if (!sendCommand(CommandPacket.CmdType.GET_THUMBNAIL, data)) {
+            pendingThumbnails.remove(id);
+            return -1;
+        }
+        return id;
+    }
+
+    public void cancelThumbnail(int id) {
+        pendingThumbnails.remove(id);
+    }
+
+    private void onThumbnailReply(byte[] packet) {
+        CommandPacket cmd = new CommandPacket().fromArray(packet);
+        byte[] data = cmd.data;
+        if (data.length < 5) return;
+        int id = ((data[0] & 0xFF) << 24) | ((data[1] & 0xFF) << 16)
+                | ((data[2] & 0xFF) << 8) | (data[3] & 0xFF);
+        boolean ok = data[4] == 0;
+        byte[] jpeg = null;
+        if (ok && data.length > 5) {
+            jpeg = new byte[data.length - 5];
+            System.arraycopy(data, 5, jpeg, 0, jpeg.length);
+        }
+        ThumbnailCallback callback = pendingThumbnails.remove(id);
+        if (callback != null) {
+            callback.onResult(ok && jpeg != null, jpeg);
+        }
+    }
+
+    private void onClipboardReply(byte cmdType, byte[] packet) {
+        CommandPacket cmd = new CommandPacket().fromArray(packet);
+        byte[] data = cmd.data;
+        boolean ok = data.length > 0 && data[0] == 0;
+        String text = data.length > 1
+                ? new String(data, 1, data.length - 1, StandardCharsets.UTF_8) : "";
+        ClipboardCallback callback;
+        if (cmdType == CommandPacket.CmdType.CLIPBOARD_TEXT.getFlag()) {
+            callback = pendingClipboardGet;
+            pendingClipboardGet = null;
+        } else {
+            callback = pendingClipboardSet;
+            pendingClipboardSet = null;
+        }
+        if (callback != null) {
+            callback.onResult(ok, text);
+        }
     }
 
     private void loop(DataInputStream dataInputStream, DataOutputStream dataOutputStream, int delay) throws InterruptedException {
@@ -497,7 +617,9 @@ public class Session {
                     waitEvent = false;
                     try {
                         byte[] data = ControlPacket.toArray(MediaPacket.Type.CONTROL, sendevent);
-                        dataOutputStream.write(data);
+                        synchronized (dataOutputStream) {
+                            dataOutputStream.write(data);
+                        }
                     } catch (IOException e) {
                         e.printStackTrace();
                         if (callbacks != null) {
@@ -598,6 +720,14 @@ public class Session {
                             }
                         }
                         first_time = false;
+                    } else if (MediaPacket.Type.getType(packet[0]) == MediaPacket.Type.COMMAND) {
+                        if (packet.length >= 2) {
+                            if (packet[1] == CommandPacket.CmdType.THUMBNAIL.getFlag()) {
+                                onThumbnailReply(packet);
+                            } else {
+                                onClipboardReply(packet[1], packet);
+                            }
+                        }
                     } else if (MediaPacket.Type.getType(packet[0]) == MediaPacket.Type.AUDIO) {
                         AudioPacket audioPacket = AudioPacket.readHead(packet);
                         // byte[] data = audioPacket.data;

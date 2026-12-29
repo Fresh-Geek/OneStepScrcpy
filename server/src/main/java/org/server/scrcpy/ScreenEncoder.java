@@ -482,7 +482,7 @@ public class ScreenEncoder implements Device.RotationListener {
                             flag = VideoPacket.Flag.FRAME;
                         }
                         VideoPacket packet = new VideoPacket(type, flag, bufferInfo.presentationTimeUs, b);
-                        outputStream.write(packet.toByteArray());
+                        synchronized (outputStream) { outputStream.write(packet.toByteArray()); }
                     }
 
                 }

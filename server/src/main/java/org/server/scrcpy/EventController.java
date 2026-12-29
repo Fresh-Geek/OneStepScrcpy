@@ -2,7 +2,12 @@ package org.server.scrcpy;
 
 import static org.server.scrcpy.model.CommandPacket.CmdType.VIDEO_NEW_KEY_FRAME;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.media.MediaCodec;
+import android.media.MediaMetadataRetriever;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -18,12 +23,20 @@ import org.server.scrcpy.model.CommandPacket;
 import org.server.scrcpy.model.ControlPacket;
 import org.server.scrcpy.model.MediaPacket;
 import org.server.scrcpy.wrappers.InputManager;
+import org.server.scrcpy.wrappers.ServiceManager;
 import org.server.scrcpy.control.PointersState;
 import org.server.scrcpy.control.Pointer;
 import org.server.scrcpy.device.Point;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 
 public class EventController {
@@ -41,6 +54,9 @@ public class EventController {
 
     private float then;
     private boolean hit = false;
+
+    // 缩略图串行解码，避免多张大图同时解码占满被控手机 CPU/内存
+    private final ExecutorService thumbnailExecutor = Executors.newSingleThreadExecutor();
     private boolean proximity = false;
 
     public EventController(Device device, DroidConnection connection, ScreenEncoder screenEncoder) {
@@ -147,7 +163,182 @@ public class EventController {
             case VIDEO_NEW_KEY_FRAME:
                 screenEncoder.asyncRequestKeyFrame();
                 break;
+            case GET_CLIPBOARD:
+                // 回复：状态字节（0 成功 / 1 失败）+ UTF-8 文字（失败时为错误信息）
+                try {
+                    String text = ServiceManager.getClipboardManager().getText();
+                    if (text == null) {
+                        sendClipboardReply(CommandPacket.CmdType.CLIPBOARD_TEXT, false,
+                                "这台手机的剪贴板里没有文字");
+                    } else {
+                        sendClipboardReply(CommandPacket.CmdType.CLIPBOARD_TEXT, true, text);
+                    }
+                } catch (Exception e) {
+                    Ln.w("get clipboard failed: " + e);
+                    sendClipboardReply(CommandPacket.CmdType.CLIPBOARD_TEXT, false,
+                            "读取剪贴板失败：" + rootMessage(e));
+                }
+                break;
+            case SET_CLIPBOARD:
+                try {
+                    String text = new String(commandPacket.data, StandardCharsets.UTF_8);
+                    ServiceManager.getClipboardManager().setText(text);
+                    sendClipboardReply(CommandPacket.CmdType.CLIPBOARD_ACK, true, "");
+                } catch (Exception e) {
+                    Ln.w("set clipboard failed: " + e);
+                    sendClipboardReply(CommandPacket.CmdType.CLIPBOARD_ACK, false,
+                            "写入剪贴板失败：" + rootMessage(e));
+                }
+                break;
+            case GET_THUMBNAIL: {
+                // 请求：id(4) + maxEdge(2) + 路径 UTF-8。解码放后台线程，
+                // 不阻塞触控事件循环；回复：id(4) + 状态(1) + JPEG 字节。
+                byte[] data = commandPacket.data;
+                if (data == null || data.length < 7) break;
+                final int id = ((data[0] & 0xFF) << 24) | ((data[1] & 0xFF) << 16)
+                        | ((data[2] & 0xFF) << 8) | (data[3] & 0xFF);
+                final int maxEdge = Math.max(48, Math.min(256,
+                        ((data[4] & 0xFF) << 8) | (data[5] & 0xFF)));
+                final String path = new String(data, 6, data.length - 6,
+                        StandardCharsets.UTF_8);
+                thumbnailExecutor.execute(() -> {
+                    byte[] jpeg = null;
+                    try {
+                        jpeg = makeThumbnail(path, maxEdge);
+                    } catch (Exception e) {
+                        Ln.w("thumbnail failed " + path + ": " + e);
+                    }
+                    sendThumbnailReply(id, jpeg);
+                });
+                break;
+            }
+            default:
+                break;
         }
+    }
+
+    private void sendThumbnailReply(int id, byte[] jpeg) {
+        try {
+            int bodyLen = jpeg == null ? 0 : jpeg.length;
+            byte[] data = new byte[5 + bodyLen];
+            data[0] = (byte) (id >>> 24);
+            data[1] = (byte) (id >>> 16);
+            data[2] = (byte) (id >>> 8);
+            data[3] = (byte) id;
+            data[4] = (byte) (jpeg == null ? 1 : 0);
+            if (jpeg != null) {
+                System.arraycopy(jpeg, 0, data, 5, bodyLen);
+            }
+            OutputStream out = connection.getOutputStream();
+            synchronized (out) {
+                out.write(CommandPacket.toArray(MediaPacket.Type.COMMAND,
+                        CommandPacket.CmdType.THUMBNAIL, data));
+                out.flush();
+            }
+        } catch (IOException e) {
+            Ln.w("thumbnail reply failed: " + e);
+        }
+    }
+
+    /**
+     * 在被控手机上把图片/视频采样解码成小图再回传，不传原图。
+     * 只允许 /sdcard/ 下的文件（文件列表的来源范围）。
+     */
+    private byte[] makeThumbnail(String path, int maxEdge) throws Exception {
+        if (!path.startsWith("/sdcard/")) return null;
+        File file = new File(path);
+        if (!file.isFile()) return null;
+        String lower = path.toLowerCase(Locale.ROOT);
+        Bitmap bitmap;
+        if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".mov")
+                || lower.endsWith(".webm") || lower.endsWith(".3gp")
+                || lower.endsWith(".avi") || lower.endsWith(".m4v")) {
+            MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+            try {
+                retriever.setDataSource(path);
+                bitmap = retriever.getFrameAtTime(0,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            } finally {
+                retriever.release();
+            }
+        } else {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= maxEdge
+                    || bounds.outHeight / (sample * 2) >= maxEdge) {
+                sample *= 2;
+            }
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            bitmap = BitmapFactory.decodeFile(path, options);
+            if (bitmap != null && Build.VERSION.SDK_INT >= 24) {
+                // 相机照片按 EXIF 方向转正，否则缩略图是躺着的
+                try {
+                    int orientation = new ExifInterface(path).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL);
+                    int degrees = orientation == ExifInterface.ORIENTATION_ROTATE_90 ? 90
+                            : orientation == ExifInterface.ORIENTATION_ROTATE_180 ? 180
+                            : orientation == ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
+                    if (degrees != 0) {
+                        Matrix matrix = new Matrix();
+                        matrix.postRotate(degrees);
+                        Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0,
+                                bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+                        if (rotated != bitmap) bitmap.recycle();
+                        bitmap = rotated;
+                    }
+                } catch (Exception ignored) {
+                    // EXIF 读不到就按原方向
+                }
+            }
+        }
+        if (bitmap == null) return null;
+        int w = bitmap.getWidth();
+        int h = bitmap.getHeight();
+        int longest = Math.max(w, h);
+        if (longest > maxEdge) {
+            float scale = (float) maxEdge / longest;
+            Bitmap scaled = Bitmap.createScaledBitmap(bitmap,
+                    Math.max(1, Math.round(w * scale)),
+                    Math.max(1, Math.round(h * scale)), true);
+            if (scaled != bitmap) bitmap.recycle();
+            bitmap = scaled;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out);
+        if (out.size() > 256 * 1024) {
+            out.reset();
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 55, out);
+        }
+        bitmap.recycle();
+        return out.toByteArray();
+    }
+
+    private void sendClipboardReply(CommandPacket.CmdType type, boolean ok, String text) {
+        try {
+            byte[] body = text.getBytes(StandardCharsets.UTF_8);
+            byte[] data = new byte[body.length + 1];
+            data[0] = (byte) (ok ? 0 : 1);
+            System.arraycopy(body, 0, data, 1, body.length);
+            OutputStream out = connection.getOutputStream();
+            // 与视频/音频编码共用同一条流，整包加锁写，避免和画面包交错
+            synchronized (out) {
+                out.write(CommandPacket.toArray(MediaPacket.Type.COMMAND, type, data));
+                out.flush();
+            }
+        } catch (IOException e) {
+            Ln.w("clipboard reply failed: " + e);
+        }
+    }
+
+    private static String rootMessage(Exception e) {
+        Throwable cause = e.getCause() != null ? e.getCause() : e;
+        String msg = cause.getMessage();
+        return cause.getClass().getSimpleName() + (msg == null ? "" : " " + msg);
     }
 
     public void control() throws IOException {

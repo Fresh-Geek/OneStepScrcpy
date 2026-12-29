@@ -228,9 +228,9 @@ public class AdbHelper {
             case "forward":
                 return 10_000;
             case "push":
-                return 30_000;
+                return 600_000; // 跨设备传大文件不能按卡死处理
             case "pull":
-                return 120_000;
+                return 600_000;
             default:
                 return 0;
         }
