@@ -22,6 +22,9 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -87,6 +90,7 @@ public class Session {
             new ConcurrentHashMap<>();
     private final AtomicInteger nextThumbnailId = new AtomicInteger(1);
 
+    private final ExecutorService commandWriter = Executors.newSingleThreadExecutor();
     private volatile DataInputStream socketInputStream = null;
     private volatile DataOutputStream socketOutputStream = null;
 
@@ -198,6 +202,7 @@ public class Session {
 
     public void stop() {
         running.set(false);
+        commandWriter.shutdown();
         if (videoDecoder != null) {
             videoDecoder.stop();
         }
@@ -494,13 +499,19 @@ public class Session {
             return false;
         }
         try {
-            synchronized (out) {
-                out.write(CommandPacket.toArray(MediaPacket.Type.COMMAND, type, data));
-                out.flush();
-            }
+            // 调用方可能在主线程（例如缩略图列表），写 socket 统一放到后台线程
+            commandWriter.execute(() -> {
+                try {
+                    synchronized (out) {
+                        out.write(CommandPacket.toArray(MediaPacket.Type.COMMAND, type, data));
+                        out.flush();
+                    }
+                } catch (IOException e) {
+                    Log.w("Scrcpy", "send command failed: " + e);
+                }
+            });
             return true;
-        } catch (IOException e) {
-            Log.w("Scrcpy", "send command failed: " + e);
+        } catch (RejectedExecutionException e) {
             return false;
         }
     }

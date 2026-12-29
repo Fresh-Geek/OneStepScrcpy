@@ -906,13 +906,22 @@ public class MultiActivity extends Activity {
         }
         ensureInHistory(prefs.getString("last_addr", "").trim());
         defaultAppInWindow = prefs.getBoolean("app_in_window", false);
-        focusIndex = firstActiveIndex();
+        focusIndex = savedMainIndex();
         setupSystemBars();
         setContentView(buildUi());
         updateModeButton();
         refreshTopBar();
         refreshApps();
         getWindow().getDecorView().postDelayed(statusTicker, 1000);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 离开界面期间（例如打开系统文件选择器）掉线的窗口，回来后自动重连
+        for (Slot slot : slots) {
+            if (slot != null && slot.active && slot.state == 2) reconnect(slot);
+        }
     }
 
     @Override
@@ -1833,11 +1842,24 @@ public class MultiActivity extends Activity {
         return 0;
     }
 
+    private int savedMainIndex() {
+        String serial = prefs.getString("main_serial", "");
+        for (Slot slot : slots) {
+            if (slot.active && !slot.isApp && serial.equals(slot.serial)) return slot.index;
+        }
+        return firstActiveIndex();
+    }
+
     private void setFocus(int index) {
         if (index < 0 || index >= SLOT_COUNT || index == focusIndex) {
             return;
         }
         focusIndex = index;
+        // 只记录用户主动切换的主屏（按设备地址识别），应用小窗不记录
+        Slot chosen = slots[index];
+        if (chosen.active && !chosen.isApp && chosen.serial != null) {
+            prefs.edit().putString("main_serial", chosen.serial).apply();
+        }
         resetInfoCardFace();
         layoutStage();
         refreshTopBar();
@@ -5567,13 +5589,14 @@ public class MultiActivity extends Activity {
     /** adb push 到被控手机 Download 并触发媒体扫描；只在后台线程调用。 */
     private boolean pushFileToDevice(File local, String name, Slot target) {
         String remote = "/sdcard/Download/" + name;
+        AdbHelper.ensureAlive(App.mContext, target.serial); // adb 假死时先重连
         String out = AdbHelper.adbCmd(App.mContext, "-s", target.serial,
                 "push", local.getAbsolutePath(), remote);
         boolean ok = out != null && out.contains("file pushed");
         if (ok) {
             AdbHelper.adbCmd(App.mContext, "-s", target.serial, "shell",
                     "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-                    "-d", "file://" + remote);
+                    "-d", "'file://" + remote.replace("'", "'\\''") + "'");
         } else {
             Log.w(TAG, "push failed: " + out);
         }
@@ -5585,6 +5608,7 @@ public class MultiActivity extends Activity {
         toast("正在读取" + slotTitle(f) + "的文件列表…");
         new Thread(() -> {
             List<String[]> files = new ArrayList<>(); // {目录, 文件名, 大小, 修改时间}
+            AdbHelper.ensureAlive(App.mContext, f.serial);
             for (String dir : new String[]{"/sdcard/Download", "/sdcard/DCIM/Camera"}) {
                 // 一次 stat 拿大小+修改时间（缩略图缓存 key 和列表副标题都要用），
                 // 按修改时间倒序取最近 25 个；stat 不可用时退回 ls -t 只有文件名。

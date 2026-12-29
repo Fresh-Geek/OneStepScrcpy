@@ -21,7 +21,13 @@ public class VideoDecoder {
     /** 返回 false 表示解码器没有空闲输入缓冲，本帧已丢弃 */
     public boolean decodeSample(byte[] data, int offset, int size, long presentationTimeUs, int flags) {
         Worker worker = mWorker;
-        return worker == null || worker.decodeSample(data, offset, size, presentationTimeUs, flags);
+        try {
+            return worker == null || worker.decodeSample(data, offset, size, presentationTimeUs, flags);
+        } catch (IllegalStateException e) {
+            // 界面切走时解码器可能刚被停掉：丢掉这一帧即可，不要断开连接
+            Log.w(TAG, "decode skipped: " + e.getMessage());
+            return false;
+        }
     }
 
     public void configure(Surface surface, int width, int height, ByteBuffer csd0, ByteBuffer csd1) {
@@ -49,7 +55,12 @@ public class VideoDecoder {
             mWorker = null;
             mIsConfigured.set(false);
             if (mCodec != null) {
-                mCodec.stop();
+                try {
+                    mCodec.stop();
+                } catch (IllegalStateException ignore) {
+                }
+                mCodec.release();
+                mCodec = null;
             }
         }
     }
