@@ -2,6 +2,7 @@ package org.client.scrcpy;
 
 import android.util.Base64;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 
@@ -175,6 +176,7 @@ public class Session {
             return true;
         }
         int action = event.getActionMasked();
+        detectDoubleTap(event, action, displayW);
         if (action == MotionEvent.ACTION_MOVE) {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 sendPointer(event, i, MotionEvent.ACTION_MOVE, displayW, displayH, width, height);
@@ -189,6 +191,40 @@ public class Session {
             sendPointer(event, event.getActionIndex(), MotionEvent.ACTION_UP, displayW, displayH, width, height);
         }
         return true;
+    }
+
+    private long lastTapTime;
+    private float lastTapX;
+    private float lastTapY;
+
+    /**
+     * 双击唤醒。官方 server 不会像旧版那样在熄屏时把双击变成电源键，这里补上。
+     * WAKEUP 键只会点亮屏幕：屏幕本来就亮着时没有任何效果，不会把手机锁掉。
+     */
+    private void detectDoubleTap(MotionEvent event, int action, int displayW) {
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            lastTapTime = 0; // 多指操作不算点击
+            return;
+        }
+        if (action != MotionEvent.ACTION_UP) {
+            return;
+        }
+        long now = event.getEventTime();
+        if (now - event.getDownTime() > 250) { // 长按或滑动太久
+            lastTapTime = 0;
+            return;
+        }
+        float slop = displayW / 8f;
+        if (lastTapTime > 0 && now - lastTapTime < 350
+                && Math.abs(event.getX() - lastTapX) < slop
+                && Math.abs(event.getY() - lastTapY) < slop) {
+            lastTapTime = 0;
+            sendKeyevent(KeyEvent.KEYCODE_WAKEUP);
+        } else {
+            lastTapTime = now;
+            lastTapX = event.getX();
+            lastTapY = event.getY();
+        }
     }
 
     private void sendPointer(MotionEvent event, int index, int action,
