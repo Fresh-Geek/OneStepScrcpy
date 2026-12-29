@@ -36,17 +36,13 @@ android {
         def buildType = gradle.startParameter.taskNames.any { it.endsWith('Release') } ? 'Release' : 'Debug'
         dependsOn("assemble${buildType}")
 
-        def release_file = 'build/outputs/apk/release/server-release-unsigned.apk'
-        def debug_file = 'build/outputs/apk/debug/server-debug.apk'
-        def file_dest = '../app/src/main/assets/'
+        // Android Studio 里点 Run 时 APK 输出到 intermediates，命令行构建输出到 outputs，
+        // 执行时取两处中最新的那个
+        def name = buildType == "Debug" ? 'debug/server-debug.apk' : 'release/server-release-unsigned.apk'
+        def candidates = [file("build/outputs/apk/${name}"), file("build/intermediates/apk/${name}")]
 
-        if (buildType == "Debug") {
-            from file(debug_file)
-            into file(file_dest)
-        } else {
-            from file(release_file)
-            into file(file_dest)
-        }
+        from({ candidates.findAll { it.exists() }.sort { -it.lastModified() }.take(1) })
+        into file('../app/src/main/assets/')
         rename { fileName ->
             'scrcpy-server.jar'
         }

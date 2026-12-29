@@ -1,172 +1,91 @@
 package org.client.scrcpy.decoder;
 
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
-import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
-import android.os.Build;
-import android.util.Log;
-import android.view.Surface;
-
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * AAC 解码并播放。所有方法只在声音读取线程里调用，因此不需要加锁。
+ */
 public class AudioDecoder {
 
-    public static final String MIMETYPE_AUDIO_AAC = "audio/mp4a-latm";
+    private static final String MIME = "audio/mp4a-latm";
+    private static final int SAMPLE_RATE = 48000;
+    private static final int BYTES_PER_SECOND = SAMPLE_RATE * 2 * 2;
 
-    private MediaCodec mCodec;
-    private Worker mWorker;
-    private AtomicBoolean mIsConfigured = new AtomicBoolean(false);
+    private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+    private MediaCodec codec;
+    private AudioTrack track;
 
-    private AudioTrack audioTrack;
-    private final int SAMPLE_RATE = 48000;
+    public void configure(byte[] config) throws IOException {
+        release();
+        MediaFormat format = MediaFormat.createAudioFormat(MIME, SAMPLE_RATE, 2);
+        format.setByteBuffer("csd-0", ByteBuffer.wrap(config));
+        codec = MediaCodec.createDecoderByType(MIME);
+        codec.configure(format, null, null, 0);
+        codec.start();
 
-    private void initAudioTrack() {
-        int bufferSizeInBytes = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        audioTrack = new AudioTrack(AudioManager.STREAM_MUSIC, SAMPLE_RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT,
-                bufferSizeInBytes, AudioTrack.MODE_STREAM);
+        int min = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT);
+        // 缓冲区上限约 100ms（不小于系统要求），决定了声音最多落后多少
+        track = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build())
+                .setBufferSizeInBytes(Math.max(min, BYTES_PER_SECOND / 10))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build();
+        track.play();
     }
 
-    public void decodeSample(byte[] data, int offset, int size, long presentationTimeUs, int flags) {
-        if (mWorker != null) {
-            mWorker.decodeSample(data, offset, size, presentationTimeUs, flags);
+    public void decode(byte[] data, long presentationTimeUs) {
+        if (codec == null) {
+            return;
+        }
+        int input = codec.dequeueInputBuffer(20_000);
+        if (input >= 0) {
+            ByteBuffer buffer = codec.getInputBuffer(input);
+            if (buffer != null) {
+                buffer.clear();
+                buffer.put(data);
+                codec.queueInputBuffer(input, 0, data.length, presentationTimeUs, 0);
+            }
+        }
+        int output;
+        while ((output = codec.dequeueOutputBuffer(info, 0)) != MediaCodec.INFO_TRY_AGAIN_LATER) {
+            if (output < 0) {
+                continue; // 格式变化等通知
+            }
+            ByteBuffer pcm = codec.getOutputBuffer(output);
+            if (pcm != null) {
+                pcm.position(info.offset);
+                pcm.limit(info.offset + info.size);
+                // 不阻塞：网络卡顿后积压的数据直接丢掉，避免延迟越来越大
+                track.write(pcm, info.size, AudioTrack.WRITE_NON_BLOCKING);
+            }
+            codec.releaseOutputBuffer(output, false);
         }
     }
 
-    public void configure(byte[] data) {
-        if (mWorker != null) {
-            mWorker.configure(data);
+    public void release() {
+        if (codec != null) {
+            codec.release();
+            codec = null;
         }
-    }
-
-
-    public void start() {
-        if (mWorker == null) {
-            mWorker = new Worker();
-            mWorker.setRunning(true);
-            mWorker.start();
-        }
-    }
-
-    public void stop() {
-        if (mWorker != null) {
-            mWorker.setRunning(false);
-            mWorker = null;
-            mIsConfigured.set(false);
-            if (mCodec != null) {
-                mCodec.stop();
-            }
-            if (audioTrack != null) {
-                audioTrack.stop();
-            }
-        }
-    }
-
-    private class Worker extends Thread {
-
-        private AtomicBoolean mIsRunning = new AtomicBoolean(false);
-
-        Worker() {
-        }
-
-        private void setRunning(boolean isRunning) {
-            mIsRunning.set(isRunning);
-        }
-
-        private void configure(byte[] data) {
-            if (mIsConfigured.get()) {
-                mIsConfigured.set(false);
-                if (mCodec != null) {
-                    mCodec.stop();
-                }
-                if (audioTrack != null) {
-                    audioTrack.stop();
-                }
-            }
-            MediaFormat format = MediaFormat.createAudioFormat(MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 2);
-            // 设置比特率
-            format.setInteger(MediaFormat.KEY_BIT_RATE, 128000);
-            // adts 0
-            // format.setInteger(MediaFormat.KEY_IS_ADTS, 1);
-            format.setByteBuffer("csd-0", ByteBuffer.wrap(data));
-
-            try {
-                mCodec = MediaCodec.createDecoderByType(MIMETYPE_AUDIO_AAC);
-            } catch (IOException e) {
-                throw new RuntimeException("Failed to create codec", e);
-            }
-            mCodec.configure(format, null, null, 0);
-            mCodec.start();
-            mIsConfigured.set(true);
-
-            // 初始化音频播放器
-            initAudioTrack();
-            // audio track 启动
-            audioTrack.play();
-        }
-
-
-        @SuppressWarnings("deprecation")
-        public void decodeSample(byte[] data, int offset, int size, long presentationTimeUs, int flags) {
-            if (mIsConfigured.get() && mIsRunning.get()) {
-                int index = mCodec.dequeueInputBuffer(-1);
-                if (index >= 0) {
-                    ByteBuffer buffer;
-
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-                        buffer = mCodec.getInputBuffers()[index];
-                        buffer.clear();
-                    } else {
-                        buffer = mCodec.getInputBuffer(index);
-                    }
-                    if (buffer != null) {
-                        buffer.put(data, offset, size);
-                        mCodec.queueInputBuffer(index, 0, size, presentationTimeUs, flags);
-                    }
-                }
-            }
-        }
-
-        @Override
-        public void run() {
-            try {
-                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-                while (mIsRunning.get()) {
-                    if (mIsConfigured.get()) {
-                        int index = mCodec.dequeueOutputBuffer(info, 0);
-                        // Log.e("Scrcpy", "Audio Decoder: " + index);
-                        if (index >= 0) {
-                            if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) == MediaCodec.BUFFER_FLAG_END_OF_STREAM) {
-                                break;
-                            }
-                            // Log.e("Scrcpy", "Audio success get frame: " + index);
-
-                            // 读取 pcm 数据，写入 audiotrack 播放
-                            ByteBuffer outputBuffer = mCodec.getOutputBuffer(index);
-                            if (outputBuffer != null) {
-                                byte[] data = new byte[info.size];
-                                outputBuffer.get(data);
-                                outputBuffer.clear();
-                                audioTrack.write(data, 0, info.size);
-                            }
-                            // release
-                            mCodec.releaseOutputBuffer(index, true);
-                        }
-                    } else {
-                        // just waiting to be configured, then decode and render
-                        try {
-                            Thread.sleep(5);
-                        } catch (InterruptedException ignore) {
-                        }
-                    }
-                }
-            } catch (IllegalStateException e) {
-            }
-
+        if (track != null) {
+            track.release();
+            track = null;
         }
     }
 }

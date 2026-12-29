@@ -133,7 +133,8 @@ public class SendCommands {
                 + " >/data/local/tmp/onestep52-server-" + relayPort + ".log 2>&1 </dev/null &";
         String relay = "CLASSPATH=" + RELAY_JAR
                 + " nohup app_process / org.server.scrcpy.Relay " + relayPort
-                + " scrcpy_" + scid + " " + relayToken(context) + " 2"
+                + " scrcpy_" + scid + " " + relayToken(context)
+                + " " + (options.isEnableAudioForward() ? 3 : 2)
                 + " >/data/local/tmp/onestep52-relay-" + relayPort + ".log 2>&1 </dev/null &";
         AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", server + " " + relay);
         return CmdStatus.SUCCESS;
@@ -145,7 +146,8 @@ public class SendCommands {
                 "scid=" + scid,
                 "log_level=info",
                 "tunnel_forward=true",
-                "audio=false",
+                "audio=" + options.isEnableAudioForward(),
+                "audio_codec=aac",
                 "clipboard_autosync=false",
                 "cleanup=false",
                 "video_codec=" + options.getVideoCodec(),

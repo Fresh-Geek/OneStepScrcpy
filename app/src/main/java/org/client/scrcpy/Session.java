@@ -4,6 +4,7 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.Surface;
 
+import org.client.scrcpy.decoder.AudioDecoder;
 import org.client.scrcpy.decoder.VideoDecoder;
 import org.client.scrcpy.model.VideoPacket;
 import org.client.scrcpy.utils.Util;
@@ -23,8 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 一台被控手机的完整连接会话，对接官方 scrcpy-server 5.2。
  *
- * 两条连接（顺序固定）：视频、控制。每条都先向被控端的 Relay 发送口令。
- * 声音、缩略图、应用小窗尚未接入。
+ * 连接顺序固定：视频、声音（可选）、控制。每条都先向被控端的 Relay 发送口令。
+ * 缩略图、应用小窗尚未接入。
  */
 public class Session {
 
@@ -57,6 +58,9 @@ public class Session {
     private volatile boolean socket_status = false;
 
     private volatile Socket videoSocket;
+    private volatile Socket audioSocket;
+    /** 画面离开界面时声音也静音（与旧版一致）。 */
+    private volatile boolean audioMuted = false;
     private volatile Socket controlSocket;
     private volatile OutputStream controlOut;
     // 所有控制消息都经由这个单线程写出，保证顺序，也避免在主线程写 socket
@@ -109,16 +113,18 @@ public class Session {
         this.surface = surface;
         this.videoMimeType = Options.CODEC_H265.equalsIgnoreCase(videoCodec) ? "video/hevc" : "video/avc";
         final String token = SendCommands.relayToken(App.mContext);
-        new Thread(() -> run(host, port, token), "session-" + id).start();
+        new Thread(() -> run(host, port, token, enableAudio), "session-" + id).start();
     }
 
     public void pause() {
+        audioMuted = true;
         if (videoDecoder != null) {
             videoDecoder.stop();
         }
     }
 
     public void resume() {
+        audioMuted = false;
         if (videoDecoder != null) {
             videoDecoder.start();
         }
@@ -278,13 +284,21 @@ public class Session {
     public void cancelThumbnail(int id) {
     }
 
-    private void run(String host, int port, String token) {
+    private void run(String host, int port, String token, boolean enableAudio) {
         videoDecoder = new VideoDecoder();
         videoDecoder.start();
         try {
             DataInputStream video = connectVideo(host, port, token);
             if (video == null) {
                 return;
+            }
+            // server 要等全部连接建立后才开始发数据，顺序必须和它 accept 的顺序一致
+            DataInputStream audioIn = null;
+            if (enableAudio) {
+                Socket audio = open(host, port, token);
+                audioSocket = audio;
+                audio.setSoTimeout(0);
+                audioIn = new DataInputStream(audio.getInputStream());
             }
             Socket control = open(host, port, token);
             controlSocket = control;
@@ -296,6 +310,10 @@ public class Session {
             video.readInt(); // 编码格式 id
             videoSocket.setSoTimeout(0); // 画面静止时可能长时间没有数据
             new Thread(() -> readDeviceMessages(controlIn), "control-" + id).start();
+            if (audioIn != null) {
+                final DataInputStream in = audioIn;
+                new Thread(() -> readAudio(in), "audio-" + id).start();
+            }
             readVideo(video);
         } catch (Exception e) {
             Log.e("Scrcpy", "[" + id + "] session ended: " + e);
@@ -306,6 +324,52 @@ public class Session {
             if (running.get() && callbacks != null) {
                 callbacks.errorDisconnect();
             }
+        }
+    }
+
+    /**
+     * 声音出问题时只停掉播放，不断开画面。数据仍要读走：
+     * 否则 server 端写声音会超时。
+     */
+    private void readAudio(DataInputStream in) {
+        AudioDecoder decoder = new AudioDecoder();
+        boolean broken = false;
+        try {
+            int codec = in.readInt();
+            if (codec == 0 || codec == 1) {
+                // 被控手机无法采集声音（需要 Android 11 以上，Android 11 启动时需解锁亮屏）
+                Log.w("Scrcpy", "[" + id + "] audio disabled by server, code=" + codec);
+                return;
+            }
+            while (running.get()) {
+                long head = in.readLong();
+                int size = in.readInt();
+                if (size <= 0 || size > MAX_PACKET) {
+                    throw new IOException("bad audio packet size " + size);
+                }
+                byte[] packet = new byte[size];
+                in.readFully(packet);
+                if (broken) {
+                    continue;
+                }
+                try {
+                    if ((head & FLAG_CONFIG) != 0) {
+                        decoder.configure(packet);
+                    } else if (!audioMuted) {
+                        decoder.decode(packet, head & (FLAG_KEY_FRAME - 1));
+                    }
+                } catch (IOException | RuntimeException e) {
+                    Log.e("Scrcpy", "[" + id + "] audio playback failed: " + e);
+                    broken = true;
+                    decoder.release();
+                }
+            }
+        } catch (IOException e) {
+            if (running.get()) {
+                Log.w("Scrcpy", "[" + id + "] audio stream closed: " + e);
+            }
+        } finally {
+            decoder.release();
         }
     }
 
@@ -472,7 +536,7 @@ public class Session {
     }
 
     private void closeSockets() {
-        for (Socket socket : new Socket[]{videoSocket, controlSocket}) {
+        for (Socket socket : new Socket[]{videoSocket, audioSocket, controlSocket}) {
             if (socket != null) {
                 try {
                     socket.close();
