@@ -5146,7 +5146,7 @@ public class MultiActivity extends Activity {
                 session.cancelThumbnail(requestId[0]);
                 markThumbFailed(key);
                 onThumbRequestDone();
-            }, 8000);
+            }, 20000);
         });
         pumpThumbQueue();
     }
@@ -6451,6 +6451,8 @@ public class MultiActivity extends Activity {
             }
         });
         if (slot.isApp) session.setStartApp(slot.appPkg);
+        session.setThumbnailSource(slot.serial, SendCommands.relayPort(
+                slot.isApp ? APP_WINDOW_BASE_PORT + slot.index : 7007));
         slot.session = session;
         slot.state = 1;
         String target = videoTarget(slot);

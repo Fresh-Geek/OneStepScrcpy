@@ -1,5 +1,6 @@
 package org.client.scrcpy;
 
+import android.util.Base64;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -7,6 +8,7 @@ import android.view.Surface;
 import org.client.scrcpy.decoder.AudioDecoder;
 import org.client.scrcpy.decoder.VideoDecoder;
 import org.client.scrcpy.model.VideoPacket;
+import org.client.scrcpy.utils.AdbHelper;
 import org.client.scrcpy.utils.Util;
 
 import java.io.DataInputStream;
@@ -15,17 +17,19 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 
 /**
  * 一台被控手机的完整连接会话，对接官方 scrcpy-server 5.2。
  *
  * 连接顺序固定：视频、声音（可选）、控制。每条都先向被控端的 Relay 发送口令。
- * 应用小窗是同样的会话，只是 server 端镜像一块新建的虚拟屏幕。缩略图尚未接入。
+ * 应用小窗是同样的会话，只是 server 端镜像一块新建的虚拟屏幕。缩略图由 adb 单独调用被控端小程序生成。
  */
 public class Session {
 
@@ -81,6 +85,14 @@ public class Session {
     public interface ThumbnailCallback {
         void onResult(boolean ok, byte[] jpeg);
     }
+
+    // 所有会话共用两个线程，避免同时在被控手机上启动太多进程
+    private static final ExecutorService THUMBNAIL_POOL = Executors.newFixedThreadPool(2);
+    private final ConcurrentHashMap<Integer, ThumbnailCallback> pendingThumbnails =
+            new ConcurrentHashMap<>();
+    private final AtomicInteger nextThumbnailId = new AtomicInteger(1);
+    private volatile String thumbnailSerial;
+    private volatile String thumbnailJar;
 
     public Session(String id) {
         this.id = id;
@@ -283,12 +295,50 @@ public class Session {
         return true;
     }
 
-    /** 缩略图尚未接入：返回 -1，界面会显示文件类型图标。 */
+    /** 必须在 start() 之前调用：缩略图经由 adb 生成，需要设备序列号和已推送的 jar。 */
+    public void setThumbnailSource(String serial, int relayPort) {
+        thumbnailSerial = serial;
+        thumbnailJar = "/data/local/tmp/onestep52-relay-" + relayPort + ".jar";
+    }
+
+    /** 返回请求 id，-1 表示无法请求。回调在后台线程触发。 */
     public int requestThumbnail(String path, int maxEdge, ThumbnailCallback callback) {
-        return -1;
+        final String serial = thumbnailSerial;
+        final String jar = thumbnailJar;
+        if (serial == null || !running.get()) {
+            return -1;
+        }
+        final int requestId = nextThumbnailId.getAndIncrement();
+        pendingThumbnails.put(requestId, callback);
+        THUMBNAIL_POOL.execute(() -> {
+            if (!pendingThumbnails.containsKey(requestId)) {
+                return; // 已经取消
+            }
+            byte[] jpeg = null;
+            try {
+                String encoded = Base64.encodeToString(
+                        path.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                // 在被控端限时，避免卡住的解码触发 adb 超时重置
+                String out = AdbHelper.adbCmd(App.mContext, "-s", serial, "shell",
+                        "CLASSPATH=" + jar + " timeout 6 app_process / org.server.scrcpy.Thumbnail "
+                                + maxEdge + " " + encoded);
+                int start = out == null ? -1 : out.indexOf("THUMB:");
+                if (start >= 0) {
+                    jpeg = Base64.decode(out.substring(start + 6).trim(), Base64.DEFAULT);
+                }
+            } catch (RuntimeException e) {
+                Log.w("Scrcpy", "thumbnail failed: " + e);
+            }
+            ThumbnailCallback pending = pendingThumbnails.remove(requestId);
+            if (pending != null) {
+                pending.onResult(jpeg != null, jpeg);
+            }
+        });
+        return requestId;
     }
 
     public void cancelThumbnail(int id) {
+        pendingThumbnails.remove(id);
     }
 
     private void run(String host, int port, String token, boolean enableAudio) {
