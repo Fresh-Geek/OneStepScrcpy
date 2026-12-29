@@ -32,7 +32,7 @@ public class AudioDecoder {
 
         int min = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT);
-        // 缓冲区上限约 100ms（不小于系统要求），决定了声音最多落后多少
+        // 缓冲区上限约 200ms（不小于系统要求）：太小时网络稍有抖动就会丢样本产生杂音
         track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -43,7 +43,7 @@ public class AudioDecoder {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build())
-                .setBufferSizeInBytes(Math.max(min, BYTES_PER_SECOND / 10))
+                .setBufferSizeInBytes(Math.max(min * 2, BYTES_PER_SECOND / 5))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
         track.play();

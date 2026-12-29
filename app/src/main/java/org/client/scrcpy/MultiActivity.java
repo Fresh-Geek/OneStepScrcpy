@@ -916,6 +916,25 @@ public class MultiActivity extends Activity {
         getWindow().getDecorView().postDelayed(statusTicker, 1000);
     }
 
+    // 切到别的 App 时停止解码和出声（连接保留），回来后恢复
+    @Override
+    protected void onStart() {
+        super.onStart();
+        for (Slot slot : slots) {
+            final Session s = slot == null ? null : slot.session;
+            if (s != null && slot.surface != null) new Thread(s::resume).start();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        for (Slot slot : slots) {
+            Session s = slot == null ? null : slot.session;
+            if (s != null) s.pause();
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();

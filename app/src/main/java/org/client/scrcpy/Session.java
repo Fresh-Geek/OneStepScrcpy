@@ -316,11 +316,13 @@ public class Session {
             }
             readVideo(video);
         } catch (Exception e) {
-            Log.e("Scrcpy", "[" + id + "] session ended: " + e);
+            Log.e("Scrcpy", "[" + id + "] session ended: " + e, e);
         } finally {
             closeSockets();
             socket_status = false;
             controlOut = null;
+            // 意外断开时界面不会调用 stop()，这里必须释放解码器，否则重连后画面卡住
+            videoDecoder.stop();
             if (running.get() && callbacks != null) {
                 callbacks.errorDisconnect();
             }
