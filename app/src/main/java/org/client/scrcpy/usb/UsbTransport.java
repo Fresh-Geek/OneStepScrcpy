@@ -35,6 +35,8 @@ public final class UsbTransport {
 
     private static final Object LOCK = new Object();
     private static UsbAdb adb;
+    /** 最近一次 USB 命令失败的原因，用于在界面上显示。 */
+    public static volatile String lastError = "";
     private static final Map<Integer, ServerSocket> bridges = new HashMap<>();
 
     private UsbTransport() {
@@ -109,10 +111,12 @@ public final class UsbTransport {
             }
             Log.w(TAG, "USB: unsupported adb command " + verb);
         } catch (IOException e) {
+            lastError = e.getMessage();
             Log.w(TAG, "USB adb failed: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
+            lastError = e.toString();
             Log.w(TAG, "USB adb failed: " + e);
         }
         return "";

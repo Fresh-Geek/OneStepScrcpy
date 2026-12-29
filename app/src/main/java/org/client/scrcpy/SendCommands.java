@@ -3,8 +3,11 @@ package org.client.scrcpy;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
+import android.widget.Toast;
 
 import org.client.scrcpy.usb.UsbTransport;
 import org.client.scrcpy.utils.AdbHelper;
@@ -88,7 +91,12 @@ public class SendCommands {
                 }
                 status.set(startServer(context, ip, port, forwardport, options));
             } catch (Exception e) {
-                e.printStackTrace();
+                Log.e("Scrcpy", "start server failed", e);
+                if (UsbTransport.isUsb(ip + ":" + port)) {
+                    String reason = "USB 连接失败：" + e.getMessage();
+                    new Handler(Looper.getMainLooper()).post(() ->
+                            Toast.makeText(App.mContext, reason, Toast.LENGTH_LONG).show());
+                }
                 status.set(CmdStatus.ERROR);
             }
         });
@@ -163,8 +171,7 @@ public class SendCommands {
         String pushHelper = AdbHelper.adbCmd(context, "-s", serial, "push",
                 AdbHelper.getServerJarFile(context).getAbsolutePath(), helperJar);
         if (!isPushed(push) || !isPushed(pushHelper)) {
-            Log.e("Scrcpy", "USB push failed");
-            return CmdStatus.ERROR;
+            throw new IOException("推送文件失败 " + UsbTransport.lastError);
         }
         String scid = String.format(Locale.US, "%08x", new SecureRandom().nextInt(Integer.MAX_VALUE));
         UsbTransport.startBridge(forwardport, "scrcpy_" + scid, relayToken(context));
