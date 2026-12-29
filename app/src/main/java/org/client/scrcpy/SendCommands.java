@@ -176,10 +176,9 @@ public class SendCommands {
         String scid = String.format(Locale.US, "%08x", new SecureRandom().nextInt(Integer.MAX_VALUE));
         UsbTransport.startBridge(forwardport, "scrcpy_" + scid, relayToken(context));
         String server = "CLASSPATH=" + serverJar
-                + " nohup app_process / com.genymobile.scrcpy.Server " + SERVER_VERSION
-                + " " + TextUtils.join(" ", serverArgs(scid, options))
-                + " >/data/local/tmp/onestep52-server-" + relayPort + ".log 2>&1 </dev/null &";
-        AdbHelper.adbCmd(context, "-s", serial, "shell", server);
+                + " app_process / com.genymobile.scrcpy.Server " + SERVER_VERSION
+                + " " + TextUtils.join(" ", serverArgs(scid, options));
+        UsbTransport.startServer(forwardport, server);
         return CmdStatus.SUCCESS;
     }
 

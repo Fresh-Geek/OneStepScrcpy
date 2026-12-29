@@ -39,6 +39,8 @@ public final class UsbTransport {
     public static volatile String lastError = "";
     private static final Map<Integer, ServerSocket> bridges = new HashMap<>();
 
+    private static final Map<Integer, AdbStream> servers = new HashMap<>();
+
     private UsbTransport() {
     }
 
@@ -55,6 +57,9 @@ public final class UsbTransport {
         synchronized (LOCK) {
             if (adb != null && adb.isAlive()) {
                 return adb;
+            }
+            if (context == null) {
+                throw new IOException("USB 连接已断开");
             }
             if (adb != null) {
                 adb.close();
@@ -177,6 +182,28 @@ public final class UsbTransport {
         }
     }
 
+    /**
+     * 启动被控端 server。命令通道一直开着：用后台方式启动时，通道一关进程可能就被结束。
+     * server 的输出写进本机日志。
+     */
+    public static void startServer(int localPort, String command) throws IOException, InterruptedException {
+        AdbStream stream = connect(null, false).open("exec:" + command + " 2>&1");
+        synchronized (bridges) {
+            servers.put(localPort, stream);
+        }
+        new Thread(() -> {
+            try {
+                byte[] data;
+                while ((data = stream.read()) != null) {
+                    Log.i(TAG, "USB server: " + new String(data, StandardCharsets.UTF_8).trim());
+                }
+                Log.i(TAG, "USB server exited");
+            } catch (IOException | InterruptedException e) {
+                Log.w(TAG, "USB server output: " + e);
+            }
+        }, "usb-server-" + localPort).start();
+    }
+
     /** server 启动需要一点时间，连不上就重试，最多约 5 秒。 */
     private static AdbStream openWithRetry(String service) throws IOException {
         UsbAdb device;
@@ -240,8 +267,13 @@ public final class UsbTransport {
 
     public static void stopBridge(int localPort) {
         ServerSocket server;
+        AdbStream running;
         synchronized (bridges) {
             server = bridges.remove(localPort);
+            running = servers.remove(localPort);
+        }
+        if (running != null) {
+            running.close();
         }
         if (server != null) {
             try {
@@ -261,6 +293,7 @@ public final class UsbTransport {
                 }
             }
             bridges.clear();
+            servers.clear(); // 下面关闭 USB 连接时通道一起关闭
         }
         synchronized (LOCK) {
             if (adb != null) {
