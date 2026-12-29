@@ -110,14 +110,14 @@ import java.util.regex.Pattern;
  * 长按左上角设备名称可修改名称、重新连接或移除设备；主窗口顶部拖动条可换边。
  *
  * 不依赖 MainActivity，直接使用 SendCommands（推送并启动 server）+ Session（画面和触控）。
- * 每台手机使用不同的本地转发端口（7108、7109…），不会和单机界面（7008）冲突。
+ * 每台手机使用不同的本地转发端口（7308、7309…），不会和单机界面（7008）冲突。
  */
 public class MultiActivity extends Activity {
 
     private static final String TAG = "Scrcpy";
     // 最多同时放多少台手机。主窗口 1 个，其余在侧边列里，超过 3 个时侧边列可以上下滚动。
     private static final int SLOT_COUNT = 12;
-    private static final int BASE_LOCAL_PORT = 7108;
+    private static final int BASE_LOCAL_PORT = 7308;
 
     // 为了同时跑多路，画质先压低一点
     private static final int MAX_SIZE = 1280;
@@ -159,6 +159,7 @@ public class MultiActivity extends Activity {
     // 超过这个时间还没连上，就显示“已断开或失败”，不再一直转圈
     private static final long CONNECT_TIMEOUT_MS = 60_000;
     // 应用独立窗口：被控手机上每个窗口的 server 监听端口 = 这个值 + 窗口编号
+    private static final boolean APP_WINDOW_SUPPORTED = false;
     private static final int APP_WINDOW_BASE_PORT = 7200;
     // 定位信息读取比较慢，间隔拉长一些
     private static final long LOCATION_REFRESH_MS = 90_000;
@@ -3512,6 +3513,11 @@ public class MultiActivity extends Activity {
      * 需要被控手机是 Android 10 及以上。
      */
     private void openAppWindow(final Slot phone, final String pkg) {
+        // 应用小窗还没有接到官方 server 上
+        if (!APP_WINDOW_SUPPORTED) {
+            launchOnPhone(phone, pkg, "此版本暂不支持应用小窗，已直接在手机上打开");
+            return;
+        }
         for (Slot other : slots) {
             if (other.active && other.isApp && other.parent == phone && pkg.equals(other.appPkg)) {
                 toast("这个应用已经在小窗口里了");
@@ -6445,7 +6451,7 @@ public class MultiActivity extends Activity {
             boolean lan = host.matches("(10\\.\\d+|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.\\d+\\.\\d+");
             boolean tailscale = DeviceScanner.isTailscaleIp(host);
             if (lan || tailscale) {
-                return host + ":" + (slot.isApp ? APP_WINDOW_BASE_PORT + slot.index : 7007);
+                return host + ":" + SendCommands.relayPort(slot.isApp ? APP_WINDOW_BASE_PORT + slot.index : 7007);
             }
         }
         return Scrcpy.LOCAL_IP + ":" + slot.localPort;

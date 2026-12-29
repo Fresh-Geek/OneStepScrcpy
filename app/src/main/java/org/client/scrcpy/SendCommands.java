@@ -2,16 +2,24 @@ package org.client.scrcpy;
 
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.text.TextUtils;
 import android.util.Log;
 
 import org.client.scrcpy.utils.AdbHelper;
 import org.client.scrcpy.utils.ThreadUtils;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -65,14 +73,6 @@ public class SendCommands {
     private CmdStatus sendAdbCommandsLocked(Context context, final String ip, int port, int forwardport, Options options) {
         AtomicReference<CmdStatus> status = new AtomicReference<>(CmdStatus.RUNNING);
 
-        // 被控端程序放到后台运行：启动命令马上返回，不长期占用 adb 连接。
-        // 它的输出写到被控端的日志文件里，方便排查。
-        String serverCommand = "CLASSPATH=/data/local/tmp/scrcpy-server.jar"
-                + " nohup app_process / org.server.scrcpy.Server "
-                + TextUtils.join(" ", options.optionsToArgs())
-                + " >/data/local/tmp/onestep-server-" + options.getDevicePort() + ".log 2>&1 </dev/null &";
-        String[] commands = {"-s", ip + ":" + port, "shell", serverCommand};
-
         ThreadUtils.execute(() -> {
             try {
                 boolean serverIsRunning = AdbHelper.checkAdbServer();
@@ -81,18 +81,14 @@ public class SendCommands {
                     AdbHelper.restartAdb();
                     AdbHelper.waitForRunning(5);
                 }
-                CmdStatus curStatus = startPortForward(context, ip, port, forwardport, options.getDevicePort());
-                status.set(curStatus);
-                if (curStatus == CmdStatus.SUCCESS) {
-                    newAdbServerStart(commands);
-                }
+                status.set(startServer(context, ip, port, forwardport, options));
             } catch (Exception e) {
                 e.printStackTrace();
+                status.set(CmdStatus.ERROR);
             }
         });
         int count = 0;
         while (status.get() == CmdStatus.RUNNING && count < (WAIT_TIME / 100)) {
-            Log.e("ADB", "Connecting...");
             try {
                 Thread.sleep(100);
                 count++;
@@ -100,86 +96,112 @@ public class SendCommands {
                 e.printStackTrace();
             }
         }
-        if (count >= (WAIT_TIME / 100)) {
-            status.set(CmdStatus.ERROR);
-            return status.get();
-        }
-        if (status.get() == CmdStatus.SUCCESS) {
-            count = 0;
-            //  检测程序是否已经启动，如果启动了，该文件会被删除
-            while (status.get() == CmdStatus.SUCCESS && count < 40) {
-                String adbTextCmd = AdbHelper.adbCmd(App.mContext,
-                        "-s", ip + ":" + port, "shell", "ls", "-alh", "/data/local/tmp/scrcpy-server.jar");
-                if (TextUtils.isEmpty(adbTextCmd)) {
-                    break;
-                } else {
-                    try {
-                        Thread.sleep(100);
-                        count++;
-                    } catch (InterruptedException e) {
-                        e.printStackTrace();
-                    }
-                }
-            }
-        }
-        return status.get();
+        return status.get() == CmdStatus.RUNNING ? CmdStatus.ERROR : status.get();
     }
 
-    private CmdStatus startPortForward(Context context, String ip, int port, int serverport, int devicePort) {
-        Log.i("Scrcpy", "try connect to ip: " + ip);
-        // 手机已经在线就不再执行 connect（同一台手机开第二个窗口时）
-        Log.i("Scrcpy", "step: connect");
-        boolean online = AdbHelper.isDeviceOnline(App.mContext, ip, port);
-        Log.i("Scrcpy", "step: connect done, online=" + online);
+    private CmdStatus startServer(Context context, String ip, int port, int forwardport, Options options) {
         String serial = ip + ":" + port;
+        boolean online = AdbHelper.isDeviceOnline(App.mContext, ip, port);
+        Log.i("Scrcpy", "connect done, online=" + online);
         // 连接假死时先重连，后面的命令才发得出去
         if (online) {
             AdbHelper.ensureAlive(App.mContext, serial);
         }
-        // server 启动后会删掉自己的 jar，所以在被控端另存一份母本。
-        // 主画面连接时推送母本；小窗直接在被控端复制，不再传输文件。
-        boolean appWindow = devicePort != 7007;
-        if (!appWindow) {
-            pushMaster(context, serial);
-        }
-        copyMaster(serial);
-        if (appWindow && !jarExists(serial)) {
-            // 母本不存在（例如被清理过）才重新推送
-            pushMaster(context, serial);
-            copyMaster(serial);
-        }
-        if (!jarExists(serial)) {
+        int relayPort = relayPort(options.getDevicePort());
+
+        // 结束这个端口上残留的转发器（它退出后对应的 server 也会退出）。
+        // [.] 让这条命令本身的命令行不会匹配到自己。
+        AdbHelper.adbCmd(App.mContext, "-s", serial, "shell",
+                "pkill -f 'org.server.scrcpy[.]Relay " + relayPort + " '");
+
+        String push = AdbHelper.adbCmd(App.mContext, "-s", serial, "push",
+                officialServer(context).getAbsolutePath(), SERVER_JAR);
+        String pushRelay = AdbHelper.adbCmd(App.mContext, "-s", serial, "push",
+                AdbHelper.getServerJarFile(context).getAbsolutePath(), RELAY_JAR);
+        if (!isPushed(push) || !isPushed(pushRelay)) {
+            Log.e("Scrcpy", "push failed: " + push + " / " + pushRelay);
             return CmdStatus.ERROR;
         }
-        // 开启本地端口 forward 转发
-        Log.i("Scrcpy", "开启本地端口转发");
-        AdbHelper.adbCmd(App.mContext, "-s", ip + ":" + port, "forward", "tcp:" + serverport, "tcp:" + devicePort);
+
+        AdbHelper.adbCmd(App.mContext, "-s", serial, "forward", "tcp:" + forwardport, "tcp:" + relayPort);
+
+        // 每次启动用不同的 socket 名，避免和残留进程冲突
+        String scid = String.format(Locale.US, "%08x", new SecureRandom().nextInt(Integer.MAX_VALUE));
+        String server = "CLASSPATH=" + SERVER_JAR
+                + " nohup app_process / com.genymobile.scrcpy.Server " + SERVER_VERSION
+                + " " + TextUtils.join(" ", serverArgs(scid, options))
+                + " >/data/local/tmp/onestep52-server-" + relayPort + ".log 2>&1 </dev/null &";
+        String relay = "CLASSPATH=" + RELAY_JAR
+                + " nohup app_process / org.server.scrcpy.Relay " + relayPort
+                + " scrcpy_" + scid + " " + relayToken(context) + " 2"
+                + " >/data/local/tmp/onestep52-relay-" + relayPort + ".log 2>&1 </dev/null &";
+        AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", server + " " + relay);
         return CmdStatus.SUCCESS;
     }
 
-    private static final String SERVER_JAR = "/data/local/tmp/scrcpy-server.jar";
-    private static final String MASTER_JAR = "/data/local/tmp/onestep-server-master.jar";
-
-    private void pushMaster(Context context, String serial) {
-        Log.i("Scrcpy", "step: push");
-        String pushRet = AdbHelper.adbCmd(App.mContext, "-s", serial, "push",
-                AdbHelper.getServerJarFile(context).getAbsolutePath(), MASTER_JAR);
-        Log.i("Scrcpy", "pushRet: " + pushRet);
+    private static List<String> serverArgs(String scid, Options options) {
+        List<String> args = new ArrayList<>();
+        Collections.addAll(args,
+                "scid=" + scid,
+                "log_level=info",
+                "tunnel_forward=true",
+                "audio=false",
+                "clipboard_autosync=false",
+                "cleanup=false",
+                "video_codec=" + options.getVideoCodec(),
+                "video_bit_rate=" + options.getBitRate(),
+                "max_size=" + options.getMaxSize(),
+                "max_fps=" + options.getFrameRate());
+        // 编码器名会拼进 shell 命令，只接受正常的名字
+        if (options.hasCustomEncoder() && options.getVideoEncoder().matches("[A-Za-z0-9._-]+")) {
+            args.add("video_encoder=" + options.getVideoEncoder());
+        }
+        return args;
     }
 
-    private void copyMaster(String serial) {
-        Log.i("Scrcpy", "step: copy");
-        AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "cp", MASTER_JAR, SERVER_JAR);
-        Log.i("Scrcpy", "step: copy done");
+    /** 与旧版 server 的端口错开，新旧两个 App 可以控制同一台手机。 */
+    public static int relayPort(int devicePort) {
+        return devicePort + 100;
     }
 
-    private boolean jarExists(String serial) {
-        return !TextUtils.isEmpty(AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "ls", SERVER_JAR));
+    /** 本机随机生成一次并保存；被控端的转发器只接受带这个口令的连接。 */
+    public static synchronized String relayToken(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences("relay", Context.MODE_PRIVATE);
+        String token = prefs.getString("token", null);
+        if (token == null) {
+            byte[] bytes = new byte[16];
+            new SecureRandom().nextBytes(bytes);
+            StringBuilder hex = new StringBuilder();
+            for (byte b : bytes) {
+                hex.append(String.format(Locale.US, "%02x", b & 0xFF));
+            }
+            token = hex.toString();
+            prefs.edit().putString("token", token).commit();
+        }
+        return token;
     }
 
-    private void newAdbServerStart(String[] command) {
-        // 执行启动命令
-        AdbHelper.adbCmd(App.mContext, command);
+    private static boolean isPushed(String out) {
+        return out != null && out.contains("file pushed");
     }
+
+    private static synchronized File officialServer(Context context) {
+        File file = new File(context.getFilesDir(), "scrcpy-server-v" + SERVER_VERSION);
+        try (InputStream in = context.getAssets().open("scrcpy-server-v" + SERVER_VERSION);
+             OutputStream out = new FileOutputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                out.write(buffer, 0, n);
+            }
+        } catch (IOException e) {
+            Log.e("Scrcpy", "write official server failed", e);
+        }
+        return file;
+    }
+
+    private static final String SERVER_VERSION = "5.2";
+    private static final String SERVER_JAR = "/data/local/tmp/onestep52-server.jar";
+    private static final String RELAY_JAR = "/data/local/tmp/onestep52-relay.jar";
 
 }

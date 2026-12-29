@@ -4,43 +4,35 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.Surface;
 
-import org.client.scrcpy.decoder.AudioDecoder;
 import org.client.scrcpy.decoder.VideoDecoder;
-import org.client.scrcpy.model.AudioPacket;
-import org.client.scrcpy.model.ByteUtils;
-import org.client.scrcpy.model.CommandPacket;
-import org.client.scrcpy.model.ControlPacket;
-import org.client.scrcpy.model.MediaPacket;
 import org.client.scrcpy.model.VideoPacket;
 import org.client.scrcpy.utils.Util;
 
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.util.concurrent.ConcurrentHashMap;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.Queue;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.nio.charset.StandardCharsets;
 
 
 /**
- * 一台被控手机的完整连接会话：socket、视频/音频解码器、触控事件队列、握手得到的分辨率。
+ * 一台被控手机的完整连接会话，对接官方 scrcpy-server 5.2。
  *
- * 由原来的 Scrcpy(Service) 抽出，不再依赖 Service/Binder，因此可以同时创建多个实例。
- * 每个实例必须连接到各自不同的本地转发端口（见 start() 的 serverAdr 参数）。
+ * 两条连接（顺序固定）：视频、控制。每条都先向被控端的 Relay 发送口令。
+ * 声音、缩略图、应用小窗尚未接入。
  */
 public class Session {
 
     private static final int DEFAULT_PORT = 5555;
+    private static final int DEVICE_NAME_LENGTH = 64;
+    private static final long FLAG_CONFIG = 1L << 62;
+    private static final long FLAG_KEY_FRAME = 1L << 61;
+    private static final int MAX_PACKET = 8 * 1024 * 1024;
 
     /** 会话事件回调（与旧的 Scrcpy.ServiceCallbacks 方法完全一致）。 */
     public interface Callbacks {
@@ -52,26 +44,23 @@ public class Session {
     /** 仅用于区分日志，例如 "main"、"phone2"。 */
     private final String id;
 
-    private String serverHost;
-    private int serverPort = DEFAULT_PORT;
     private volatile Surface surface;
-    private int screenWidth;
-    private int screenHeight;
-
-    // 触控/按键事件：UI 线程写入，网络线程读取，必须是线程安全队列
-    private final Queue<byte[]> event = new ConcurrentLinkedQueue<byte[]>();
     private volatile VideoDecoder videoDecoder;
-    private volatile AudioDecoder audioDecoder;
-    private final AtomicBoolean updateAvailable = new AtomicBoolean(false);
-    private boolean first_time = true;
+    private String videoMimeType = "video/avc";
 
     private final AtomicBoolean running = new AtomicBoolean(true);
+    /** 置位后由读取线程用最近一次的编码参数重新配置解码器。 */
+    private final AtomicBoolean updateAvailable = new AtomicBoolean(false);
     private volatile Callbacks callbacks;
+    // 官方协议里触控坐标以视频尺寸为准，这两个数组内容相同
     private final int[] remote_dev_resolution = new int[2];
-    private final int[] remote_video_resolution = new int[2];
     private volatile boolean socket_status = false;
 
-    private String videoMimeType = "video/avc";
+    private volatile Socket videoSocket;
+    private volatile Socket controlSocket;
+    private volatile OutputStream controlOut;
+    // 所有控制消息都经由这个单线程写出，保证顺序，也避免在主线程写 socket
+    private final ExecutorService commandWriter = Executors.newSingleThreadExecutor();
 
     /** 剪贴板请求结果：ok=false 时 text 是失败原因。回调在网络线程触发。 */
     public interface ClipboardCallback {
@@ -80,19 +69,12 @@ public class Session {
 
     private volatile ClipboardCallback pendingClipboardGet;
     private volatile ClipboardCallback pendingClipboardSet;
+    private long clipboardSequence = 0;
 
     /** 缩略图请求结果：ok 时 jpeg 是小图字节。回调在网络线程触发。 */
     public interface ThumbnailCallback {
         void onResult(boolean ok, byte[] jpeg);
     }
-
-    private final ConcurrentHashMap<Integer, ThumbnailCallback> pendingThumbnails =
-            new ConcurrentHashMap<>();
-    private final AtomicInteger nextThumbnailId = new AtomicInteger(1);
-
-    private final ExecutorService commandWriter = Executors.newSingleThreadExecutor();
-    private volatile DataInputStream socketInputStream = null;
-    private volatile DataOutputStream socketOutputStream = null;
 
     public Session(String id) {
         this.id = id;
@@ -106,50 +88,14 @@ public class Session {
         this.callbacks = callbacks;
     }
 
-    public void setParms(Surface NewSurface, int NewWidth, int NewHeight) {
-        this.screenWidth = NewWidth;
-        this.screenHeight = NewHeight;
-        if (NewSurface != null) {
-            this.surface = NewSurface;
+    public void setParms(Surface newSurface, int newWidth, int newHeight) {
+        if (newSurface != null) {
+            surface = newSurface;
         }
-
         if (videoDecoder != null) {
             videoDecoder.start();
         }
-        if (audioDecoder != null) {
-            audioDecoder.start();
-        }
-
         updateAvailable.set(true);
-    }
-
-    private boolean isSurfaceReady(Surface displaySurface) {
-        if (displaySurface == null) {
-            return false;
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            return displaySurface.isValid();
-        }
-        return true;
-    }
-
-    private boolean tryConfigureVideoDecoder(VideoPacket.StreamSettings streamSettings) {
-        if (streamSettings == null || videoDecoder == null) {
-            return false;
-        }
-        int decodeW = remote_video_resolution[0] > 0
-                ? remote_video_resolution[0]
-                : (remote_dev_resolution[0] > 0 ? remote_dev_resolution[0] : screenWidth);
-        int decodeH = remote_video_resolution[1] > 0
-                ? remote_video_resolution[1]
-                : (remote_dev_resolution[1] > 0 ? remote_dev_resolution[1] : screenHeight);
-        if (!isSurfaceReady(surface)) {
-            Log.e("Scrcpy", "Skipping video configure: surface not ready");
-            return false;
-        }
-        Log.i("Scrcpy", "Decoder configure " + decodeW + "x" + decodeH);
-        videoDecoder.configure(surface, decodeW, decodeH, streamSettings.sps, streamSettings.pps, videoMimeType);
-        return true;
     }
 
     public void start(Surface surface, String serverAdr, int screenHeight, int screenWidth, int delay, boolean enableAudio) {
@@ -158,29 +104,17 @@ public class Session {
 
     public void start(Surface surface, String serverAdr, int screenHeight, int screenWidth, int delay, boolean enableAudio, String videoCodec) {
         String[] serverInfo = Util.getServerHostAndPort(serverAdr);
-        this.serverHost = serverInfo[0];
-        this.serverPort = Integer.parseInt(serverInfo[1]);
-
-        this.screenHeight = screenHeight;
-        this.screenWidth = screenWidth;
+        String host = serverInfo[0];
+        int port = serverInfo[1] == null ? DEFAULT_PORT : Integer.parseInt(serverInfo[1]);
         this.surface = surface;
         this.videoMimeType = Options.CODEC_H265.equalsIgnoreCase(videoCodec) ? "video/hevc" : "video/avc";
-        Thread thread = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                startConnection(serverHost, serverPort, delay, enableAudio);
-            }
-        });
-        thread.start();
+        final String token = SendCommands.relayToken(App.mContext);
+        new Thread(() -> run(host, port, token), "session-" + id).start();
     }
 
     public void pause() {
         if (videoDecoder != null) {
             videoDecoder.stop();
-        }
-
-        if (audioDecoder != null) {
-            audioDecoder.stop();
         }
     }
 
@@ -188,26 +122,16 @@ public class Session {
         if (videoDecoder != null) {
             videoDecoder.start();
         }
-        if (audioDecoder != null) {
-            audioDecoder.start();
-        }
         updateAvailable.set(true);
-
-        try {  // 请求关键帧, 避免花屏
-            requestNewKeyFrame();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
+        requestNewKeyFrame(); // 让 server 重新发送编码参数和关键帧
     }
 
     public void stop() {
         running.set(false);
         commandWriter.shutdown();
+        closeSockets(); // 让阻塞中的读取立即返回
         if (videoDecoder != null) {
             videoDecoder.stop();
-        }
-        if (audioDecoder != null) {
-            audioDecoder.stop();
         }
     }
 
@@ -219,43 +143,34 @@ public class Session {
     /** 画面是否铺满裁切，触摸坐标要按同样的方式换算。 */
     public volatile boolean fillScreen = false;
 
-    public boolean touchevent(MotionEvent touch_event, boolean landscape, int displayW, int displayH) {
-        if (displayW <= 0 || displayH <= 0) {
+    public boolean touchevent(MotionEvent event, boolean landscape, int displayW, int displayH) {
+        int width = remote_dev_resolution[0];
+        int height = remote_dev_resolution[1];
+        if (displayW <= 0 || displayH <= 0 || width <= 0 || height <= 0) {
             return true;
         }
-
-        int[] remote = getOrientedRemoteSize(landscape);
-        float remoteW = remote[0];
-        float remoteH = remote[1];
-        if (remoteW <= 0 || remoteH <= 0) {
-            return true;
-        }
-
-        int actionMasked = touch_event.getActionMasked();
-        int actionIndex = touch_event.getActionIndex();
-        int pointerId = touch_event.getPointerId(actionIndex);
-
-        if (actionMasked == MotionEvent.ACTION_MOVE) {
-            for (int i = 0; i < touch_event.getPointerCount(); i++) {
-                int currentPointerId = touch_event.getPointerId(i);
-                int[] mapped = mapTouchToRemote(touch_event.getX(i), touch_event.getY(i),
-                        displayW, displayH, remoteW, remoteH);
-                sendTouchEvent(touch_event.getAction(), touch_event.getButtonState(),
-                        mapped[0], mapped[1], currentPointerId);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_MOVE) {
+            for (int i = 0; i < event.getPointerCount(); i++) {
+                sendPointer(event, i, MotionEvent.ACTION_MOVE, displayW, displayH, width, height);
             }
-        } else {
-            int[] mapped = mapTouchToRemote(touch_event.getX(), touch_event.getY(),
-                    displayW, displayH, remoteW, remoteH);
-            if (actionMasked == MotionEvent.ACTION_DOWN) {
-                Log.i("Scrcpy", "touch DOWN " + mapped[0] + "," + mapped[1]
-                        + " surface=" + displayW + "x" + displayH
-                        + " remote=" + (int) remoteW + "x" + (int) remoteH
-                        + " video=" + remote_video_resolution[0] + "x" + remote_video_resolution[1]);
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            for (int i = 0; i < event.getPointerCount(); i++) {
+                sendPointer(event, i, MotionEvent.ACTION_UP, displayW, displayH, width, height);
             }
-            sendTouchEvent(touch_event.getAction(), touch_event.getButtonState(),
-                    mapped[0], mapped[1], pointerId);
+        } else if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            sendPointer(event, event.getActionIndex(), MotionEvent.ACTION_DOWN, displayW, displayH, width, height);
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            sendPointer(event, event.getActionIndex(), MotionEvent.ACTION_UP, displayW, displayH, width, height);
         }
         return true;
+    }
+
+    private void sendPointer(MotionEvent event, int index, int action,
+                             int displayW, int displayH, int width, int height) {
+        int[] p = mapTouchToRemote(event.getX(index), event.getY(index), displayW, displayH, width, height);
+        float pressure = action == MotionEvent.ACTION_UP ? 0f : 1f;
+        send(ControlMessages.touch(action, event.getPointerId(index), p[0], p[1], width, height, pressure));
     }
 
     /**
@@ -289,51 +204,16 @@ public class Session {
         return new int[]{x, y};
     }
 
-    private void sendTouchEvent(int action, int buttonState, int x, int y, int pointerId) {
-        // 为支持多点触控，将 pointid 添加到最末尾
-        // TODO : 后续需要改造 event 传输方式
-        int[] buf = new int[]{action, buttonState, x, y, pointerId};
-        final byte[] array = new byte[buf.length * 4]; // https://stackoverflow.com/questions/2183240/java-integer-to-byte-array
-        for (int j = 0; j < buf.length; j++) {
-            final int c = buf[j];
-            array[j * 4] = (byte) ((c & 0xFF000000) >> 24);
-            array[j * 4 + 1] = (byte) ((c & 0xFF0000) >> 16);
-            array[j * 4 + 2] = (byte) ((c & 0xFF00) >> 8);
-            array[j * 4 + 3] = (byte) (c & 0xFF);
-        }
-        if (running.get()) {
-            event.offer(array);
-        }
-        // event = array;
-    }
-
     public int[] get_remote_device_resolution() {
         return remote_dev_resolution;
     }
 
     public int[] getOrientedRemoteSize(boolean landscape) {
-        int w = remote_dev_resolution[0];
-        int h = remote_dev_resolution[1];
-        if (w > 0 && h > 0) {
-            return new int[]{w, h};
-        }
-        if (landscape) {
-            return new int[]{Math.max(w, h), Math.min(w, h)};
-        }
-        return new int[]{Math.min(w, h), Math.max(w, h)};
+        return new int[]{remote_dev_resolution[0], remote_dev_resolution[1]};
     }
 
+    /** 旧协议需要手动交换宽高；官方协议旋转时会直接给出新尺寸，这里不用处理。 */
     public void applyRemoteRotation() {
-        swapPair(remote_dev_resolution);
-        swapPair(remote_video_resolution);
-        Log.i("Scrcpy", "Remote rotation device=" + remote_dev_resolution[0] + "x" + remote_dev_resolution[1]
-                + " video=" + remote_video_resolution[0] + "x" + remote_video_resolution[1]);
-    }
-
-    private static void swapPair(int[] values) {
-        int tmp = values[0];
-        values[0] = values[1];
-        values[1] = tmp;
     }
 
     public boolean check_socket_connection() {
@@ -341,173 +221,27 @@ public class Session {
     }
 
     public void sendKeyevent(int keycode) {
-        int[] buf = new int[]{keycode};
-
-        final byte[] array = new byte[buf.length * 4];   // https://stackoverflow.com/questions/2183240/java-integer-to-byte-array
-        for (int j = 0; j < buf.length; j++) {
-            final int c = buf[j];
-            array[j * 4] = (byte) ((c & 0xFF000000) >> 24);
-            array[j * 4 + 1] = (byte) ((c & 0xFF0000) >> 16);
-            array[j * 4 + 2] = (byte) ((c & 0xFF00) >> 8);
-            array[j * 4 + 3] = (byte) (c & 0xFF);
-        }
-        if (running.get()) {
-            event.offer(array);
-            // event = array;
-        }
+        send(ControlMessages.keycode(MotionEvent.ACTION_DOWN, keycode));
+        send(ControlMessages.keycode(MotionEvent.ACTION_UP, keycode));
     }
 
-    private void startConnection(String ip, int port, int delay, boolean enableAudio) {
-
-        videoDecoder = new VideoDecoder();
-        videoDecoder.start();
-
-        if (enableAudio){
-            audioDecoder = new AudioDecoder();
-            audioDecoder.start();
-        }
-
-        DataInputStream dataInputStream = null;
-        DataOutputStream dataOutputStream = null;
-        Socket socket = null;
-        boolean firstConnect = true;
-        int attempts = 50;
-        while (attempts > 0 && running.get()) {
-            try {
-                Log.e("Scrcpy", "[" + id + "] Connecting to " + ip + ":" + port);
-                // socket = new Socket(ip, port);
-                socket = new Socket();
-                socket.connect(new InetSocketAddress(ip, port), 5000); //设置超时5000毫秒
-                if (!running.get()) {
-                    return;
-                }
-
-                Log.e("Scrcpy", "[" + id + "] Connecting to " + ip + ":" + port + " success");
-
-                // Il server accetta una sola connessione: non chiudere il primo socket troppo presto.
-                // ADB forward può risultare "connected" prima che app_process sia in listen.
-                int waitResolutionCount;
-                if (firstConnect) {
-                    firstConnect = false;
-                    attempts = 8;
-                    waitResolutionCount = 50; // 5s sul primo tentativo
-                } else {
-                    waitResolutionCount = 20; // 2s sui retry
-                }
-                dataInputStream = new DataInputStream(socket.getInputStream());
-                while (dataInputStream.available() <= 0 && waitResolutionCount > 0) {
-                    waitResolutionCount--;
-                    try {
-                        Thread.sleep(100);
-                    } catch (InterruptedException ignore) {
-                    }
-                }
-                if (dataInputStream.available() <= 0) {
-                    throw new IOException("can't read socket Resolution : " + attempts);
-                }
-
-
-                dataOutputStream = new DataOutputStream(socket.getOutputStream());
-                attempts = 0;
-                byte[] buf = new byte[16];
-                dataInputStream.readFully(buf, 0, 16);
-                int[] handshake = new int[4];
-                for (int i = 0; i < handshake.length; i++) {
-                    handshake[i] = (((int) (buf[i * 4]) << 24) & 0xFF000000) |
-                            (((int) (buf[i * 4 + 1]) << 16) & 0xFF0000) |
-                            (((int) (buf[i * 4 + 2]) << 8) & 0xFF00) |
-                            ((int) (buf[i * 4 + 3]) & 0xFF);
-                }
-                remote_dev_resolution[0] = handshake[0];
-                remote_dev_resolution[1] = handshake[1];
-                remote_video_resolution[0] = handshake[2];
-                remote_video_resolution[1] = handshake[3];
-                Log.i("Scrcpy", "Handshake device=" + handshake[0] + "x" + handshake[1]
-                        + " video=" + handshake[2] + "x" + handshake[3]);
-
-                socketInputStream = dataInputStream;
-                socketOutputStream = dataOutputStream;
-
-                socket_status = true;
-
-                loop(dataInputStream, dataOutputStream, delay);
-
-            } catch (Exception e) {
-                e.printStackTrace();
-                if (running.get()) {
-                    attempts--;
-                    if (attempts < 0) {
-                        socket_status = false;
-
-                        if (callbacks != null) {
-                            callbacks.errorDisconnect();
-                        }
-                        return;
-                    }
-                    try {
-                        Thread.sleep(100);
-                    } catch (InterruptedException ignore) {
-                    }
-                }
-                Log.e("Scrcpy", e.getMessage());
-                Log.e("Scrcpy", "attempts--");
-            } finally {
-                if (socket != null) {
-                    try {
-                        socket.close();
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                }
-                if (dataOutputStream != null) {
-                    try {
-                        dataOutputStream.close();
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                }
-                if (dataInputStream != null) {
-                    try {
-                        dataInputStream.close();
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                }
-                socketInputStream = null;
-                socketOutputStream = null;
-                // 清除事件队列
-                event.clear();
-
-            }
-
-        }
-
+    public boolean requestNewKeyFrame() {
+        return send(ControlMessages.resetVideo());
     }
 
-    /**
-     * Request Keyframe
-     * 请求关键帧
-     */
-    public boolean requestNewKeyFrame() throws IOException {
-        return sendCommand(CommandPacket.CmdType.VIDEO_NEW_KEY_FRAME, new byte[0]);
-    }
-
-    /** 命令包整包加锁写，和触控事件队列的写入不交错。 */
-    private boolean sendCommand(CommandPacket.CmdType type, byte[] data) {
-        DataOutputStream out = socketOutputStream;
+    private boolean send(byte[] message) {
+        OutputStream out = controlOut;
         if (!running.get() || out == null) {
             return false;
         }
         try {
-            // 调用方可能在主线程（例如缩略图列表），写 socket 统一放到后台线程
             commandWriter.execute(() -> {
                 try {
-                    synchronized (out) {
-                        out.write(CommandPacket.toArray(MediaPacket.Type.COMMAND, type, data));
-                        out.flush();
-                    }
+                    out.write(message);
+                    out.flush();
                 } catch (IOException e) {
-                    Log.w("Scrcpy", "send command failed: " + e);
+                    Log.w("Scrcpy", "send control failed: " + e);
+                    closeSockets();
                 }
             });
             return true;
@@ -519,7 +253,7 @@ public class Session {
     /** 读取被控手机剪贴板文字，结果经 callback 返回（网络线程）。 */
     public boolean requestClipboard(ClipboardCallback callback) {
         pendingClipboardGet = callback;
-        if (!sendCommand(CommandPacket.CmdType.GET_CLIPBOARD, new byte[0])) {
+        if (!send(ControlMessages.getClipboard())) {
             pendingClipboardGet = null;
             return false;
         }
@@ -529,253 +263,222 @@ public class Session {
     /** 把文字写进被控手机剪贴板，结果经 callback 返回（网络线程）。 */
     public boolean sendClipboard(String text, ClipboardCallback callback) {
         pendingClipboardSet = callback;
-        if (!sendCommand(CommandPacket.CmdType.SET_CLIPBOARD,
-                text.getBytes(StandardCharsets.UTF_8))) {
+        if (!send(ControlMessages.setClipboard(++clipboardSequence, text))) {
             pendingClipboardSet = null;
             return false;
         }
         return true;
     }
 
-    /**
-     * 请求被控手机上某个文件的缩略图（server 端采样解码后回传 JPEG 小图，
-     * 不拉原图）。返回请求 id，-1 表示命令没发出去；旧 server 不认识该命令时
-     * 不会回复，调用方需自己做超时并 cancelThumbnail。
-     */
+    /** 缩略图尚未接入：返回 -1，界面会显示文件类型图标。 */
     public int requestThumbnail(String path, int maxEdge, ThumbnailCallback callback) {
-        int id = nextThumbnailId.getAndIncrement();
-        byte[] pathBytes = path.getBytes(StandardCharsets.UTF_8);
-        byte[] data = new byte[6 + pathBytes.length];
-        data[0] = (byte) (id >>> 24);
-        data[1] = (byte) (id >>> 16);
-        data[2] = (byte) (id >>> 8);
-        data[3] = (byte) id;
-        data[4] = (byte) (maxEdge >>> 8);
-        data[5] = (byte) maxEdge;
-        System.arraycopy(pathBytes, 0, data, 6, pathBytes.length);
-        pendingThumbnails.put(id, callback);
-        if (!sendCommand(CommandPacket.CmdType.GET_THUMBNAIL, data)) {
-            pendingThumbnails.remove(id);
-            return -1;
-        }
-        return id;
+        return -1;
     }
 
     public void cancelThumbnail(int id) {
-        pendingThumbnails.remove(id);
     }
 
-    private void onThumbnailReply(byte[] packet) {
-        CommandPacket cmd = new CommandPacket().fromArray(packet);
-        byte[] data = cmd.data;
-        if (data.length < 5) return;
-        int id = ((data[0] & 0xFF) << 24) | ((data[1] & 0xFF) << 16)
-                | ((data[2] & 0xFF) << 8) | (data[3] & 0xFF);
-        boolean ok = data[4] == 0;
-        byte[] jpeg = null;
-        if (ok && data.length > 5) {
-            jpeg = new byte[data.length - 5];
-            System.arraycopy(data, 5, jpeg, 0, jpeg.length);
-        }
-        ThumbnailCallback callback = pendingThumbnails.remove(id);
-        if (callback != null) {
-            callback.onResult(ok && jpeg != null, jpeg);
-        }
-    }
+    private void run(String host, int port, String token) {
+        videoDecoder = new VideoDecoder();
+        videoDecoder.start();
+        try {
+            DataInputStream video = connectVideo(host, port, token);
+            if (video == null) {
+                return;
+            }
+            Socket control = open(host, port, token);
+            controlSocket = control;
+            control.setSoTimeout(0);
+            DataInputStream controlIn = new DataInputStream(control.getInputStream());
+            controlOut = control.getOutputStream();
 
-    private void onClipboardReply(byte cmdType, byte[] packet) {
-        CommandPacket cmd = new CommandPacket().fromArray(packet);
-        byte[] data = cmd.data;
-        boolean ok = data.length > 0 && data[0] == 0;
-        String text = data.length > 1
-                ? new String(data, 1, data.length - 1, StandardCharsets.UTF_8) : "";
-        ClipboardCallback callback;
-        if (cmdType == CommandPacket.CmdType.CLIPBOARD_TEXT.getFlag()) {
-            callback = pendingClipboardGet;
-            pendingClipboardGet = null;
-        } else {
-            callback = pendingClipboardSet;
-            pendingClipboardSet = null;
-        }
-        if (callback != null) {
-            callback.onResult(ok, text);
-        }
-    }
-
-    private void loop(DataInputStream dataInputStream, DataOutputStream dataOutputStream, int delay) throws InterruptedException {
-        VideoPacket.StreamSettings streamSettings = null;
-        byte[] packetSize = new byte[4];
-
-        // 由于网络传输存在延迟，丢弃数据包计数
-        long lastVideoOffset = 0;
-        long lastAudioOffset = 0;
-
-        boolean waitKeyFrame = false;
-        boolean pendingConfigure = false;
-        long lastKeyframeRequest = 0;
-
-
-        while (running.get()) {
-            boolean waitEvent = true;
-            try {
-                if (pendingConfigure && tryConfigureVideoDecoder(streamSettings)) {
-                    pendingConfigure = false;
-                    updateAvailable.set(false);
-                }
-                byte[] sendevent;
-                int drained = 0;
-                while ((sendevent = event.poll()) != null) {
-                    waitEvent = false;
-                    try {
-                        byte[] data = ControlPacket.toArray(MediaPacket.Type.CONTROL, sendevent);
-                        synchronized (dataOutputStream) {
-                            dataOutputStream.write(data);
-                        }
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                        if (callbacks != null) {
-                            callbacks.errorDisconnect();
-                        }
-                        running.set(false);
-                        break;
-                    }
-                    drained++;
-                    if (drained >= 64) {
-                        break;
-                    }
-                }
-                if (drained > 0) {
-                    dataOutputStream.flush();
-                }
-
-                if (dataInputStream.available() > 0) {
-                    waitEvent = false;
-                    dataInputStream.readFully(packetSize, 0, 4);
-                    int size = ByteUtils.bytesToInt(packetSize);
-                    if (size > 4 * 1024 * 1024) {  // 如果单个数据包大于 4m ，直接断开连接
-                        if (callbacks != null) {
-                            callbacks.errorDisconnect();
-                        }
-                        running.set(false);
-                        return;
-                    }
-                    byte[] packet = new byte[size];
-                    dataInputStream.readFully(packet, 0, size);
-                    if (MediaPacket.Type.getType(packet[0]) == MediaPacket.Type.VIDEO) {
-                        VideoPacket videoPacket = VideoPacket.readHead(packet);
-                        if (videoPacket.flag == VideoPacket.Flag.CONFIG) {
-                            // Sempre parsare SPS/PPS: setParms/rotazione possono alzare
-                            // updateAvailable prima del primo CONFIG e, se lo saltiamo, lo
-                            // schermo resta nero per sempre (decoder mai configurato).
-                            int dataLength = packet.length - videoPacket.headLength();
-                            byte[] data = new byte[dataLength];
-                            System.arraycopy(packet, videoPacket.headLength(), data, 0, dataLength);
-                            streamSettings = VideoPacket.getStreamSettings(data, "video/hevc".equals(videoMimeType));
-                            pendingConfigure = true;
-                            if (!first_time) {
-                                applyRemoteRotation();
-                                if (callbacks != null) {
-                                    callbacks.loadNewRotation();
-                                }
-                                int waitSurface = 40;
-                                while (!updateAvailable.get() && running.get() && waitSurface-- > 0) {
-                                    try {
-                                        Thread.sleep(50);
-                                    } catch (InterruptedException e) {
-                                        e.printStackTrace();
-                                    }
-                                }
-                            }
-                        }
-                        if (pendingConfigure || updateAvailable.get()) {
-                            updateAvailable.set(false);
-                            if (tryConfigureVideoDecoder(streamSettings)) {
-                                pendingConfigure = false;
-                            }
-                        }
-                        if (videoPacket.flag == VideoPacket.Flag.END) {
-                            // need close stream
-                            Log.e("Scrcpy", "END ... ");
-                        } else if (videoPacket.flag != VideoPacket.Flag.CONFIG) {
-                            // Log.e("Scrcpy", "videoPacket presentationTimeStamp ... " + videoPacket.presentationTimeStamp);
-                            if (lastVideoOffset == 0) {
-                                lastVideoOffset = System.currentTimeMillis() - (videoPacket.presentationTimeStamp / 1000);
-                            }
-                            long latencyMs = System.currentTimeMillis() - (lastVideoOffset + (videoPacket.presentationTimeStamp / 1000));
-                            // Software encoder: non scartare i P-frame sotto ~1s, altrimenti
-                            // si attende un keyframe e lo specchio sembra lento/a scatti.
-                            if (videoPacket.flag == VideoPacket.Flag.KEY_FRAME) {
-                                waitKeyFrame = false;
-                                if (latencyMs > 1500) {
-                                    lastVideoOffset = System.currentTimeMillis() - (videoPacket.presentationTimeStamp / 1000);
-                                }
-                                if (!videoDecoder.decodeSample(packet, videoPacket.headLength(), packet.length - videoPacket.headLength(),
-                                        0, videoPacket.flag.getFlag())) {
-                                    waitKeyFrame = true;
-                                }
-                            } else if (waitKeyFrame) {
-                                long now = System.currentTimeMillis();
-                                if (now - lastKeyframeRequest > 400) {
-                                    lastKeyframeRequest = now;
-                                    requestNewKeyFrame();
-                                }
-                            } else if (latencyMs <= 1500) {
-                                if (!videoDecoder.decodeSample(packet, videoPacket.headLength(), packet.length - videoPacket.headLength(),
-                                        0, videoPacket.flag.getFlag())) {
-                                    waitKeyFrame = true;
-                                }
-                            } else {
-                                waitKeyFrame = true;
-                                lastKeyframeRequest = System.currentTimeMillis();
-                                requestNewKeyFrame();
-                            }
-                        }
-                        first_time = false;
-                    } else if (MediaPacket.Type.getType(packet[0]) == MediaPacket.Type.COMMAND) {
-                        if (packet.length >= 2) {
-                            if (packet[1] == CommandPacket.CmdType.THUMBNAIL.getFlag()) {
-                                onThumbnailReply(packet);
-                            } else {
-                                onClipboardReply(packet[1], packet);
-                            }
-                        }
-                    } else if (MediaPacket.Type.getType(packet[0]) == MediaPacket.Type.AUDIO) {
-                        AudioPacket audioPacket = AudioPacket.readHead(packet);
-                        // byte[] data = audioPacket.data;
-                        if (audioPacket.flag == AudioPacket.Flag.CONFIG) {
-                            int dataLength = packet.length - audioPacket.headLength();
-                            byte[] data = new byte[dataLength];
-                            System.arraycopy(packet, audioPacket.headLength(), data, 0, dataLength);
-                            if(audioDecoder != null){
-                                audioDecoder.configure(data);
-                            }
-                        } else if (audioPacket.flag == AudioPacket.Flag.END) {
-                            // need close stream
-                            Log.e("Scrcpy", "Audio END ... ");
-                        } else {
-                            if (lastAudioOffset == 0) {
-                                lastAudioOffset = System.currentTimeMillis() - (audioPacket.presentationTimeStamp / 1000);
-                            }
-                            if (System.currentTimeMillis() - (lastAudioOffset + (audioPacket.presentationTimeStamp / 1000)) < delay) {
-                                if(audioDecoder != null){
-                                    audioDecoder.decodeSample(packet, audioPacket.headLength(), packet.length - audioPacket.headLength(),
-                                            0, audioPacket.flag.getFlag());
-                                }
-                            }
-                        }
-                    }
-
-                }
-            } catch (IOException e) {
-                Log.e("Scrcpy", "IOException: " + e.getMessage());
-                e.printStackTrace();
-            } finally {
-                if (waitEvent) {
-                    Thread.sleep(5);
-                }
+            video.readFully(new byte[DEVICE_NAME_LENGTH]);
+            video.readInt(); // 编码格式 id
+            videoSocket.setSoTimeout(0); // 画面静止时可能长时间没有数据
+            new Thread(() -> readDeviceMessages(controlIn), "control-" + id).start();
+            readVideo(video);
+        } catch (Exception e) {
+            Log.e("Scrcpy", "[" + id + "] session ended: " + e);
+        } finally {
+            closeSockets();
+            socket_status = false;
+            controlOut = null;
+            if (running.get() && callbacks != null) {
+                callbacks.errorDisconnect();
             }
         }
     }
 
+    private Socket open(String host, int port, String token) throws IOException {
+        Socket socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress(host, port), 5000);
+            socket.setTcpNoDelay(true);
+            socket.setKeepAlive(true);
+            socket.setSoTimeout(6000);
+            socket.getOutputStream().write(token.getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            return socket;
+        } catch (IOException e) {
+            socket.close();
+            throw e;
+        }
+    }
 
+    /** server 可能还没开始监听，读到它发来的占位字节才算连上。 */
+    private DataInputStream connectVideo(String host, int port, String token)
+            throws IOException, InterruptedException {
+        IOException last = null;
+        long deadline = System.currentTimeMillis() + 10000;
+        while (running.get() && System.currentTimeMillis() < deadline) {
+            Socket socket = null;
+            try {
+                socket = open(host, port, token);
+                videoSocket = socket;
+                DataInputStream in = new DataInputStream(socket.getInputStream());
+                in.readByte();
+                return in;
+            } catch (IOException e) {
+                last = e;
+                if (socket != null) {
+                    socket.close();
+                }
+                Thread.sleep(100);
+            }
+        }
+        if (running.get()) {
+            throw last != null ? last : new IOException("connect timeout");
+        }
+        return null;
+    }
+
+    private void readVideo(DataInputStream in) throws IOException {
+        VideoPacket.StreamSettings settings = null;
+        boolean pendingConfigure = false;
+        boolean waitKeyFrame = false;
+        long lastReset = 0;
+        while (running.get()) {
+            long head = in.readLong();
+            if (head < 0) {
+                // 画面尺寸包（最高位为 1）：低 32 位是宽，后面 4 字节是高
+                onVideoSize((int) head, in.readInt());
+                settings = null;
+                continue;
+            }
+            int size = in.readInt();
+            if (size <= 0 || size > MAX_PACKET) {
+                throw new IOException("bad packet size " + size);
+            }
+            byte[] packet = new byte[size];
+            in.readFully(packet);
+            boolean config = (head & FLAG_CONFIG) != 0;
+            if (config) {
+                settings = VideoPacket.getStreamSettings(packet, "video/hevc".equals(videoMimeType));
+                pendingConfigure = true;
+            }
+            if (updateAvailable.getAndSet(false)) {
+                pendingConfigure = true;
+            }
+            if (pendingConfigure && configure(settings)) {
+                pendingConfigure = false;
+                waitKeyFrame = true;
+            }
+            if (config || pendingConfigure) {
+                continue;
+            }
+            boolean keyFrame = (head & FLAG_KEY_FRAME) != 0;
+            if (waitKeyFrame && !keyFrame) {
+                // 重置编码器代价较大，限制请求频率
+                long now = System.currentTimeMillis();
+                if (now - lastReset > 1500) {
+                    lastReset = now;
+                    requestNewKeyFrame();
+                }
+                continue;
+            }
+            waitKeyFrame = !videoDecoder.decodeSample(packet, 0, packet.length, 0,
+                    keyFrame ? VideoPacket.Flag.KEY_FRAME.getFlag() : VideoPacket.Flag.FRAME.getFlag());
+        }
+    }
+
+    private void onVideoSize(int width, int height) {
+        int oldW = remote_dev_resolution[0];
+        int oldH = remote_dev_resolution[1];
+        remote_dev_resolution[0] = width;
+        remote_dev_resolution[1] = height;
+        socket_status = true;
+        Log.i("Scrcpy", "[" + id + "] video size " + width + "x" + height);
+        // 只在横竖方向改变时通知界面
+        if (oldW > 0 && (oldW > oldH) != (width > height) && callbacks != null) {
+            callbacks.loadNewRotation();
+        }
+    }
+
+    private boolean configure(VideoPacket.StreamSettings settings) {
+        Surface target = surface;
+        VideoDecoder decoder = videoDecoder;
+        if (settings == null || decoder == null || target == null || !target.isValid()) {
+            return false;
+        }
+        // 缓冲区可能已被上一次配置读过
+        settings.sps.rewind();
+        if (settings.pps != null) {
+            settings.pps.rewind();
+        }
+        try {
+            decoder.configure(target, remote_dev_resolution[0], remote_dev_resolution[1],
+                    settings.sps, settings.pps, videoMimeType);
+        } catch (RuntimeException e) {
+            // 界面正在切换时 Surface 可能已失效，下一帧再试
+            Log.w("Scrcpy", "[" + id + "] configure failed: " + e);
+            return false;
+        }
+        return true;
+    }
+
+    private void readDeviceMessages(DataInputStream in) {
+        try {
+            while (running.get()) {
+                int type = in.readUnsignedByte();
+                if (type == 0) { // 剪贴板内容
+                    int length = in.readInt();
+                    if (length < 0 || length > MAX_PACKET) {
+                        throw new IOException("bad clipboard length " + length);
+                    }
+                    byte[] data = new byte[length];
+                    in.readFully(data);
+                    ClipboardCallback callback = pendingClipboardGet;
+                    pendingClipboardGet = null;
+                    if (callback != null) {
+                        callback.onResult(true, new String(data, StandardCharsets.UTF_8));
+                    }
+                } else if (type == 1) { // 剪贴板写入确认
+                    in.readLong();
+                    ClipboardCallback callback = pendingClipboardSet;
+                    pendingClipboardSet = null;
+                    if (callback != null) {
+                        callback.onResult(true, "");
+                    }
+                } else {
+                    throw new IOException("unknown device message " + type);
+                }
+            }
+        } catch (IOException e) {
+            if (running.get()) {
+                Log.w("Scrcpy", "[" + id + "] control closed: " + e);
+                closeSockets();
+            }
+        }
+    }
+
+    private void closeSockets() {
+        for (Socket socket : new Socket[]{videoSocket, controlSocket}) {
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (IOException ignore) {
+                }
+            }
+        }
+    }
 }

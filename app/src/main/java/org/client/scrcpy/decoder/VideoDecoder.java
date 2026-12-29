@@ -150,10 +150,10 @@ public class VideoDecoder {
 
         @Override
         public void run() {
-            try {
-                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-                while (mIsRunning.get()) {
-                    if (mIsConfigured.get()) {
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            while (mIsRunning.get()) {
+                if (mIsConfigured.get()) {
+                    try {
                         int index = mCodec.dequeueOutputBuffer(info, 0);
                         if (index >= 0) {
                             // setting true is telling system to render frame onto Surface
@@ -162,18 +162,23 @@ public class VideoDecoder {
                                 break;
                             }
                         }
-                    } else {
-                        // just waiting to be configured, then decode and render
-                        try {
-                            Thread.sleep(5);
-                        } catch (InterruptedException ignore) {
-                        }
+                    } catch (IllegalStateException | NullPointerException e) {
+                        // 旋转时解码器正在另一个线程重建：跳过这一轮，不能让输出线程退出
+                        Log.w(TAG, "VideoDecoder output skipped: " + e.getMessage());
+                        pause();
                     }
+                } else {
+                    // just waiting to be configured, then decode and render
+                    pause();
                 }
-            } catch (IllegalStateException e) {
-                Log.e(TAG, "VideoDecoder output loop failed: " + e.getMessage());
             }
+        }
 
+        private void pause() {
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException ignore) {
+            }
         }
     }
 }

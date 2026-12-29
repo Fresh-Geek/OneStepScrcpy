@@ -201,7 +201,7 @@ public class AdbShellActivity extends Activity {
                 java.util.Map<String, String> env = builder.environment();
                 env.put("HOME", getFilesDir().getAbsolutePath());
                 env.put("TMPDIR", getCacheDir().getAbsolutePath());
-                env.put("ANDROID_ADB_SERVER_PORT", "5137");
+                env.put("ANDROID_ADB_SERVER_PORT", "5138");
                 File keyDir = new File(getFilesDir().getAbsolutePath(), ".android");
                 env.put("ADB_VENDOR_KEYS", keyDir.getAbsolutePath());
                 shellProcess = builder.start();
