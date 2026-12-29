@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.text.TextUtils;
 import android.util.Log;
 
+import org.client.scrcpy.usb.UsbTransport;
 import org.client.scrcpy.utils.AdbHelper;
 import org.client.scrcpy.utils.ThreadUtils;
 
@@ -75,6 +76,10 @@ public class SendCommands {
 
         ThreadUtils.execute(() -> {
             try {
+                if (UsbTransport.isUsb(ip + ":" + port)) {
+                    status.set(startUsbServer(context, forwardport, options));
+                    return;
+                }
                 boolean serverIsRunning = AdbHelper.checkAdbServer();
                 Log.i("Scrcpy", "serverIsRunning: " + serverIsRunning);
                 if (!serverIsRunning || !AdbHelper.isRunning()) {
@@ -141,6 +146,33 @@ public class SendCommands {
                 + " " + (options.isEnableAudioForward() ? 3 : 2)
                 + " >/data/local/tmp/onestep52-relay-" + relayPort + ".log 2>&1 </dev/null &";
         AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", server + " " + relay);
+        return CmdStatus.SUCCESS;
+    }
+
+    /** USB：不需要转发器，本地端口直接桥接到官方 server 的 socket。 */
+    private CmdStatus startUsbServer(Context context, int forwardport, Options options)
+            throws IOException, InterruptedException {
+        UsbTransport.connect(context, true);
+        String serial = UsbTransport.SERIAL;
+        int relayPort = relayPort(options.getDevicePort());
+        String serverJar = "/data/local/tmp/onestep52-server-" + relayPort + ".jar";
+        // 缩略图小程序在这个 jar 里，路径与网络连接时相同
+        String helperJar = "/data/local/tmp/onestep52-relay-" + relayPort + ".jar";
+        String push = AdbHelper.adbCmd(context, "-s", serial, "push",
+                officialServer(context).getAbsolutePath(), serverJar);
+        String pushHelper = AdbHelper.adbCmd(context, "-s", serial, "push",
+                AdbHelper.getServerJarFile(context).getAbsolutePath(), helperJar);
+        if (!isPushed(push) || !isPushed(pushHelper)) {
+            Log.e("Scrcpy", "USB push failed");
+            return CmdStatus.ERROR;
+        }
+        String scid = String.format(Locale.US, "%08x", new SecureRandom().nextInt(Integer.MAX_VALUE));
+        UsbTransport.startBridge(forwardport, "scrcpy_" + scid, relayToken(context));
+        String server = "CLASSPATH=" + serverJar
+                + " nohup app_process / com.genymobile.scrcpy.Server " + SERVER_VERSION
+                + " " + TextUtils.join(" ", serverArgs(scid, options))
+                + " >/data/local/tmp/onestep52-server-" + relayPort + ".log 2>&1 </dev/null &";
+        AdbHelper.adbCmd(context, "-s", serial, "shell", server);
         return CmdStatus.SUCCESS;
     }
 

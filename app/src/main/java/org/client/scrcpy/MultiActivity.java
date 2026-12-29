@@ -69,6 +69,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.client.scrcpy.usb.UsbTransport;
 import org.client.scrcpy.utils.AdbHelper;
 import org.client.scrcpy.utils.Util;
 
@@ -4298,6 +4299,11 @@ public class MultiActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.addView(caption);
         content.addView(row);
+        TextView usb = toolButton("USB 直连（数据线）", v -> edit.setText(UsbTransport.SERIAL));
+        usb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        usb.setTextColor(COLOR_INK);
+        usb.setMinHeight(dp(44));
+        content.addView(usb);
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         scrollParams.topMargin = dp(10);
@@ -6483,6 +6489,7 @@ public class MultiActivity extends Activity {
     }
 
     private void stopAll() {
+        UsbTransport.closeAll();
         boolean hadAny = false;
         for (Slot slot : slots) {
             Session s = slot.session;

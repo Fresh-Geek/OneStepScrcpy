@@ -106,6 +106,10 @@ public class AdbConnection {
         return new AdbConnection(deviceConnection, adbInterface, in, out, crypto);
     }
 
+    boolean isAlive() {
+        return connected && !connectionFailed && running;
+    }
+
     public int getMaxData() {
         return maxData;
     }

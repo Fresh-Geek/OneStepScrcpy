@@ -95,6 +95,88 @@ public class UsbAdb {
         return new UsbAdb(connection);
     }
 
+    boolean isAlive() {
+        return connection.isAlive();
+    }
+
+    AdbStream open(String service) throws IOException, InterruptedException {
+        return connection.open(service, STREAM_TIMEOUT_MS);
+    }
+
+    /** Run a command and return its output. Uses exec: (no pty), so background jobs survive. */
+    String shell(String command, long timeoutMs) throws IOException, InterruptedException {
+        AdbStream stream = open("exec:" + command);
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (true) {
+                long remaining = deadline - System.currentTimeMillis();
+                byte[] data = remaining > 0 ? stream.read(remaining) : null;
+                if (data == null) {
+                    if (!stream.isClosed()) {
+                        throw new IOException("shell timeout: " + command);
+                    }
+                    return out.toString("UTF-8");
+                }
+                out.write(data);
+            }
+        } finally {
+            stream.close();
+        }
+    }
+
+    /** Pull a remote file using the ADB sync protocol. */
+    void pullFile(String remotePath, File localFile) throws IOException, InterruptedException {
+        AdbStream sync = open("sync:");
+        boolean complete = false;
+        try (java.io.OutputStream out = new java.io.FileOutputStream(localFile)) {
+            byte[] path = remotePath.getBytes("UTF-8");
+            sync.write(syncRequest("RECV", path.length, path));
+            byte[] pending = new byte[0];
+            int offset = 0;
+            byte[] header = new byte[8];
+            int headerLength = 0;
+            int remaining = 0; // bytes left in the current DATA block
+            while (!complete) {
+                if (offset == pending.length) {
+                    pending = sync.read(STREAM_TIMEOUT_MS);
+                    offset = 0;
+                    if (pending == null) {
+                        throw new IOException("Pull interrupted");
+                    }
+                }
+                if (remaining > 0) {
+                    int n = Math.min(remaining, pending.length - offset);
+                    out.write(pending, offset, n);
+                    offset += n;
+                    remaining -= n;
+                    continue;
+                }
+                int n = Math.min(8 - headerLength, pending.length - offset);
+                System.arraycopy(pending, offset, header, headerLength, n);
+                offset += n;
+                headerLength += n;
+                if (headerLength < 8) {
+                    continue;
+                }
+                headerLength = 0;
+                String id = new String(header, 0, 4, "UTF-8");
+                if ("DATA".equals(id)) {
+                    remaining = ByteBuffer.wrap(header, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                } else if ("DONE".equals(id)) {
+                    complete = true;
+                } else {
+                    throw new IOException("Pull failed: " + id);
+                }
+            }
+        } finally {
+            sync.close();
+            if (!complete) {
+                localFile.delete();
+            }
+        }
+    }
+
     /** Push a local file to the device using the ADB sync protocol. */
     public void pushFile(File localFile, String remotePath) throws IOException, InterruptedException {
         AdbStream sync = connection.open("sync:", STREAM_TIMEOUT_MS);

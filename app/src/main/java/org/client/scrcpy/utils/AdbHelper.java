@@ -1,5 +1,6 @@
 package org.client.scrcpy.utils;
 
+import org.client.scrcpy.usb.UsbTransport;
 import android.content.Context;
 import android.text.TextUtils;
 import android.util.Log;
@@ -282,6 +283,9 @@ public class AdbHelper {
      * 用之前先试一下，没回应就断开重连。
      */
     public static void ensureAlive(Context context, String serial) {
+        if (UsbTransport.isUsb(serial)) {
+            return; // USB 断开时下次命令会自动重连
+        }
         if (!responds(context, serial)) {
             Log.w("Scrcpy", "adb not responding " + serial);
             resetDevice(context, serial);
@@ -300,6 +304,10 @@ public class AdbHelper {
     private static String adbCmd(Context mContext, boolean checkKeyFile, long probeMs, String... cmd) {
         if (cmd == null) {
             return "";
+        }
+        // USB 设备不经过 libadb.so
+        if (cmd.length > 2 && "-s".equals(cmd[0]) && UsbTransport.isUsb(cmd[1])) {
+            return UsbTransport.adbCommand(mContext, cmd, probeMs > 0 ? probeMs : timeoutFor(cmd));
         }
         String[] cmds = new String[cmd.length + 1];
         cmds[0] = mContext.getApplicationInfo().nativeLibraryDir + "/libadb.so";
