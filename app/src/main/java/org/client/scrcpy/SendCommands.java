@@ -114,10 +114,14 @@ public class SendCommands {
         AdbHelper.adbCmd(App.mContext, "-s", serial, "shell",
                 "pkill -f 'org.server.scrcpy[.]Relay " + relayPort + " '");
 
+        // 每个端口用自己的 jar：同一台手机连开两个窗口时，不能覆盖还在加载中的文件
+        String serverJar = "/data/local/tmp/onestep52-server-" + relayPort + ".jar";
+        String relayJar = "/data/local/tmp/onestep52-relay-" + relayPort + ".jar";
+
         String push = AdbHelper.adbCmd(App.mContext, "-s", serial, "push",
-                officialServer(context).getAbsolutePath(), SERVER_JAR);
+                officialServer(context).getAbsolutePath(), serverJar);
         String pushRelay = AdbHelper.adbCmd(App.mContext, "-s", serial, "push",
-                AdbHelper.getServerJarFile(context).getAbsolutePath(), RELAY_JAR);
+                AdbHelper.getServerJarFile(context).getAbsolutePath(), relayJar);
         if (!isPushed(push) || !isPushed(pushRelay)) {
             Log.e("Scrcpy", "push failed: " + push + " / " + pushRelay);
             return CmdStatus.ERROR;
@@ -127,11 +131,11 @@ public class SendCommands {
 
         // 每次启动用不同的 socket 名，避免和残留进程冲突
         String scid = String.format(Locale.US, "%08x", new SecureRandom().nextInt(Integer.MAX_VALUE));
-        String server = "CLASSPATH=" + SERVER_JAR
+        String server = "CLASSPATH=" + serverJar
                 + " nohup app_process / com.genymobile.scrcpy.Server " + SERVER_VERSION
                 + " " + TextUtils.join(" ", serverArgs(scid, options))
                 + " >/data/local/tmp/onestep52-server-" + relayPort + ".log 2>&1 </dev/null &";
-        String relay = "CLASSPATH=" + RELAY_JAR
+        String relay = "CLASSPATH=" + relayJar
                 + " nohup app_process / org.server.scrcpy.Relay " + relayPort
                 + " scrcpy_" + scid + " " + relayToken(context)
                 + " " + (options.isEnableAudioForward() ? 3 : 2)
@@ -154,6 +158,11 @@ public class SendCommands {
                 "video_bit_rate=" + options.getBitRate(),
                 "max_size=" + options.getMaxSize(),
                 "max_fps=" + options.getFrameRate());
+        if (options.isVirtualDisplay()) {
+            // 不带参数表示沿用手机主屏幕的分辨率和 DPI；不显示系统导航栏
+            args.add("new_display=");
+            args.add("vd_system_decorations=false");
+        }
         // 编码器名会拼进 shell 命令，只接受正常的名字
         if (options.hasCustomEncoder() && options.getVideoEncoder().matches("[A-Za-z0-9._-]+")) {
             args.add("video_encoder=" + options.getVideoEncoder());
@@ -203,7 +212,5 @@ public class SendCommands {
     }
 
     private static final String SERVER_VERSION = "5.2";
-    private static final String SERVER_JAR = "/data/local/tmp/onestep52-server.jar";
-    private static final String RELAY_JAR = "/data/local/tmp/onestep52-relay.jar";
 
 }

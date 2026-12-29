@@ -159,7 +159,6 @@ public class MultiActivity extends Activity {
     // 超过这个时间还没连上，就显示“已断开或失败”，不再一直转圈
     private static final long CONNECT_TIMEOUT_MS = 60_000;
     // 应用独立窗口：被控手机上每个窗口的 server 监听端口 = 这个值 + 窗口编号
-    private static final boolean APP_WINDOW_SUPPORTED = false;
     private static final int APP_WINDOW_BASE_PORT = 7200;
     // 定位信息读取比较慢，间隔拉长一些
     private static final long LOCATION_REFRESH_MS = 90_000;
@@ -3532,11 +3531,6 @@ public class MultiActivity extends Activity {
      * 需要被控手机是 Android 10 及以上。
      */
     private void openAppWindow(final Slot phone, final String pkg) {
-        // 应用小窗还没有接到官方 server 上
-        if (!APP_WINDOW_SUPPORTED) {
-            launchOnPhone(phone, pkg, "此版本暂不支持应用小窗，已直接在手机上打开");
-            return;
-        }
         for (Slot other : slots) {
             if (other.active && other.isApp && other.parent == phone && pkg.equals(other.appPkg)) {
                 toast("这个应用已经在小窗口里了");
@@ -6448,10 +6442,15 @@ public class MultiActivity extends Activity {
 
             @Override
             public void errorDisconnect() {
+                // 小窗从没出过画面就断开：按打开失败处理，避免留下黑屏窗口
+                final boolean neverShown = slot.isApp && !session.check_socket_connection()
+                        && session.get_remote_device_resolution()[0] == 0;
                 slot.state = 2;
                 slot.session = null;
+                if (neverShown) runOnUiThread(() -> fallbackAppWindow(slot));
             }
         });
+        if (slot.isApp) session.setStartApp(slot.appPkg);
         slot.session = session;
         slot.state = 1;
         String target = videoTarget(slot);

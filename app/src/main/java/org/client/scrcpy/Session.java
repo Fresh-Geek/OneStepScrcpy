@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 一台被控手机的完整连接会话，对接官方 scrcpy-server 5.2。
  *
  * 连接顺序固定：视频、声音（可选）、控制。每条都先向被控端的 Relay 发送口令。
- * 缩略图、应用小窗尚未接入。
+ * 应用小窗是同样的会话，只是 server 端镜像一块新建的虚拟屏幕。缩略图尚未接入。
  */
 public class Session {
 
@@ -46,6 +46,8 @@ public class Session {
     private final String id;
 
     private volatile Surface surface;
+    /** 非空时：虚拟屏幕建好后在上面启动这个应用。 */
+    private volatile String startApp = "";
     private volatile VideoDecoder videoDecoder;
     private String videoMimeType = "video/avc";
 
@@ -90,6 +92,11 @@ public class Session {
 
     public void setCallbacks(Callbacks callbacks) {
         this.callbacks = callbacks;
+    }
+
+    /** 必须在 start() 之前调用。 */
+    public void setStartApp(String packageName) {
+        startApp = packageName == null ? "" : packageName;
     }
 
     public void setParms(Surface newSurface, int newWidth, int newHeight) {
@@ -473,6 +480,9 @@ public class Session {
         remote_dev_resolution[0] = width;
         remote_dev_resolution[1] = height;
         socket_status = true;
+        if (oldW == 0 && !startApp.isEmpty()) {
+            send(ControlMessages.startApp(startApp));
+        }
         Log.i("Scrcpy", "[" + id + "] video size " + width + "x" + height);
         // 只在横竖方向改变时通知界面
         if (oldW > 0 && (oldW > oldH) != (width > height) && callbacks != null) {

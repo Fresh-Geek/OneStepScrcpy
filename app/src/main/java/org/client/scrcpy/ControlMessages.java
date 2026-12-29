@@ -10,6 +10,7 @@ final class ControlMessages {
     private static final byte TYPE_TOUCH = 2;
     private static final byte TYPE_GET_CLIPBOARD = 8;
     private static final byte TYPE_SET_CLIPBOARD = 9;
+    private static final byte TYPE_START_APP = 16;
     private static final byte TYPE_RESET_VIDEO = 17;
 
     static byte[] keycode(int action, int keycode) {
@@ -33,6 +34,13 @@ final class ControlMessages {
         byte[] data = text.getBytes(StandardCharsets.UTF_8);
         return ByteBuffer.allocate(14 + data.length).put(TYPE_SET_CLIPBOARD).putLong(sequence)
                 .put((byte) 0).putInt(data.length).put(data).array();
+    }
+
+    static byte[] startApp(String packageName) {
+        byte[] data = packageName.getBytes(StandardCharsets.UTF_8);
+        int length = Math.min(data.length, 255);
+        return ByteBuffer.allocate(2 + length).put(TYPE_START_APP).put((byte) length)
+                .put(data, 0, length).array();
     }
 
     static byte[] resetVideo() {
