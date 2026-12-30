@@ -6762,7 +6762,7 @@ public class MultiActivity extends Activity {
             int port = Integer.parseInt(info[1]);
 
             Options options = new Options();
-            options.setIp(Scrcpy.LOCAL_IP);
+            options.setIp(Constant.LOCAL_IP);
             options.setMaxSize(deviceSetting(slot.addr, 0));
             options.setBitRate(deviceSetting(slot.addr, 1));
             options.setTunnelForward(true);
@@ -6888,12 +6888,12 @@ public class MultiActivity extends Activity {
                 return host + ":" + SendCommands.relayPort(slot.isApp ? APP_WINDOW_BASE_PORT + slot.index : 7007);
             }
         }
-        return Scrcpy.LOCAL_IP + ":" + slot.localPort;
+        return Constant.LOCAL_IP + ":" + slot.localPort;
     }
 
     /** 画面是否经由本机 adb 转发。 */
     private boolean usesAdbForward(Slot slot) {
-        return videoTarget(slot).startsWith(Scrcpy.LOCAL_IP + ":");
+        return videoTarget(slot).startsWith(Constant.LOCAL_IP + ":");
     }
 
     private void stopAll() {

@@ -22,4 +22,9 @@ public class Constant {
     public static final String HISTORY_LIST_KEY = "history_list_key";
     public static final String USER_ID = "user_id";
 
+
+    public static final String LOCAL_IP = "127.0.0.1";
+    /** 本地画面转发占用的端口 */
+    public static final int LOCAL_FORWART_PORT = 7008;
+    public static final int DEFAULT_ADB_PORT = 5555;
 }

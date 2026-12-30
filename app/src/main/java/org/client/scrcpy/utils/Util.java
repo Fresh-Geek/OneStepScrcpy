@@ -1,5 +1,6 @@
 package org.client.scrcpy.utils;
 
+import org.client.scrcpy.Constant;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.os.Build;
@@ -9,7 +10,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 
-import org.client.scrcpy.Scrcpy;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
@@ -20,10 +20,10 @@ public class Util {
 
     public static String[] getServerHostAndPort(String serverAdr) {
         if (TextUtils.isEmpty(serverAdr)) {
-            return new String[]{"127.0.0.1", String.valueOf(Scrcpy.DEFAULT_ADB_PORT)};
+            return new String[]{"127.0.0.1", String.valueOf(Constant.DEFAULT_ADB_PORT)};
         }
         String serverHost = serverAdr;
-        String serverPort = String.valueOf(Scrcpy.DEFAULT_ADB_PORT);
+        String serverPort = String.valueOf(Constant.DEFAULT_ADB_PORT);
         if (serverAdr.contains(":")) {
             int lastIndex = serverAdr.lastIndexOf(":");
 

@@ -218,35 +218,6 @@ public class UsbAdb {
         }
     }
 
-    /**
-     * Push the server jar, set up port forwarding and launch the scrcpy server.
-     *
-     * @param localFile        the local scrcpy-server.jar
-     * @param localForwardPort local port the Scrcpy service will connect to
-     * @param serverIp         value passed to the server (loopback, as WiFi)
-     * @param bitrate          video bitrate
-     * @param size             max screen dimension
-     * @param enableAudio      whether to forward audio
-     */
-    public void startServerAndForward(File localFile, int localForwardPort, String serverIp,
-                                      int bitrate, int size, boolean enableAudio)
-            throws IOException, InterruptedException {
-        pushFile(localFile, REMOTE_JAR_PATH);
-
-        // Start forwarding before launching so the accept loop is ready.
-        bridge = new AdbForwardBridge(connection, localForwardPort, REMOTE_SERVER_PORT);
-        bridge.start();
-
-        String command = "shell:CLASSPATH=" + REMOTE_JAR_PATH
-                + " app_process / org.server.scrcpy.Server"
-                + " " + serverIp
-                + " " + size
-                + " " + bitrate
-                + " " + true
-                + " " + enableAudio;
-        serverStream = connection.open(command, STREAM_TIMEOUT_MS);
-        Log.i(TAG, "USB scrcpy server launched: " + command);
-    }
 
     public void close() {
         if (bridge != null) {
