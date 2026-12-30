@@ -2310,7 +2310,7 @@ public class MultiActivity extends Activity {
         return height;
     }
 
-    /** 四个角的方框图标，上下左右对称（字符图标在不同字体里位置和形状不一）。 */
+    /** 双向斜箭头（⤢）。自己画，保证在圆里居中对称：字符图标在不同字体里位置不一。 */
     private android.graphics.drawable.Drawable maximizeIcon() {
         final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         paint.setColor(Color.WHITE);
@@ -2324,18 +2324,19 @@ public class MultiActivity extends Activity {
                 float cx = getBounds().exactCenterX();
                 float cy = getBounds().exactCenterY();
                 float half = getBounds().width() * 0.22f;
-                float arm = half * 0.65f;
-                for (int sx = -1; sx <= 1; sx += 2) {
-                    for (int sy = -1; sy <= 1; sy += 2) {
-                        float x = cx + sx * half;
-                        float y = cy + sy * half;
-                        android.graphics.Path corner = new android.graphics.Path();
-                        corner.moveTo(x - sx * arm, y);
-                        corner.lineTo(x, y);
-                        corner.lineTo(x, y - sy * arm);
-                        canvas.drawPath(corner, paint);
-                    }
-                }
+                float head = half * 0.75f;
+                android.graphics.Path path = new android.graphics.Path();
+                path.moveTo(cx - half, cy + half);
+                path.lineTo(cx + half, cy - half);
+                // 右上箭头
+                path.moveTo(cx + half - head, cy - half);
+                path.lineTo(cx + half, cy - half);
+                path.lineTo(cx + half, cy - half + head);
+                // 左下箭头
+                path.moveTo(cx - half + head, cy + half);
+                path.lineTo(cx - half, cy + half);
+                path.lineTo(cx - half, cy + half - head);
+                canvas.drawPath(path, paint);
             }
 
             @Override
@@ -6007,7 +6008,7 @@ public class MultiActivity extends Activity {
         addFloatingKey(IconButton.VOL_UP, v -> sendKeyToFocus(24));
         addFloatingKey(IconButton.VOL_DOWN, v -> sendKeyToFocus(25));
         addFloatingKey(IconButton.ROTATE, v -> rotateMainContent());
-        fsDock.addView(fsKeys);
+        fsDock.addView(fsKeys, new LinearLayout.LayoutParams(0, dp(52), 1f));
         TextView fold = label("›", 22, COLOR_INK, false);
         fold.setGravity(Gravity.CENTER);
         fold.setBackground(roundedBg(COLOR_BUTTON));
@@ -6016,6 +6017,7 @@ public class MultiActivity extends Activity {
             boolean hide = fsKeys.getVisibility() == View.VISIBLE;
             fsKeys.setVisibility(hide ? View.GONE : View.VISIBLE);
             fold.setText(hide ? "‹" : "›");
+            sizeFloatingDock();
         });
         fsDock.addView(fold, new LinearLayout.LayoutParams(dp(32), dp(32)));
 
@@ -6057,7 +6059,21 @@ public class MultiActivity extends Activity {
         IconButton key = iconButton(type, listener);
         key.setContentDescription(defaultLabel(type));
         key.setLabel("");
-        fsKeys.addView(key, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        // 按键平分整条栏的宽度，间隔随屏幕变宽
+        fsKeys.addView(key, new LinearLayout.LayoutParams(0, dp(52), 1f));
+    }
+
+    /** 展开时按键栏几乎占满屏宽（横屏时限宽），收起后只剩展开按钮。 */
+    private void sizeFloatingDock() {
+        boolean expanded = fsKeys.getVisibility() == View.VISIBLE;
+        int screen = getResources().getDisplayMetrics().widthPixels;
+        int width = expanded ? Math.min(screen - dp(16), dp(600))
+                : FrameLayout.LayoutParams.WRAP_CONTENT;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) fsDock.getLayoutParams();
+        if (lp.width != width) {
+            lp.width = width;
+            fsDock.setLayoutParams(lp);
+        }
     }
 
     private FrameLayout.LayoutParams floatingLp(int gravity, int width, int height) {
@@ -6102,7 +6118,8 @@ public class MultiActivity extends Activity {
         setMargins(fsExit, 0, top, dp(12), 0);
         setMargins(fsSwitch, 0, top + dp(4), dp(60), 0);
         setMargins(fsDock, 0, 0, 0, bottom);
-        setMargins(fsModes, 0, 0, 0, bottom + dp(60));
+        sizeFloatingDock();
+        setMargins(fsModes, 0, 0, 0, bottom + dp(68));
 
         int[] r = remoteSize(focus);
         boolean wide = landscapeLocked || ((focus.rotation % 180 == 0) ? r[0] > r[1] : r[1] > r[0]);
