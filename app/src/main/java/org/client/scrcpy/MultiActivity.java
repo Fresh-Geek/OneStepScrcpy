@@ -383,7 +383,8 @@ public class MultiActivity extends Activity {
                     break;
                 }
                 case SOUND:
-                    // 喇叭：开启时带声波，静音时带叉
+                    // 喇叭：开启时带声波，静音时带叉。只变形状，颜色不变
+                    paint.setColor(color);
                     path.reset();
                     path.moveTo(cx - s, cy - s * 0.35f);
                     path.lineTo(cx - s * 0.55f, cy - s * 0.35f);
@@ -578,6 +579,7 @@ public class MultiActivity extends Activity {
         static final int CHIP = 1;
         static final int STORAGE = 2;
         static final int PIN = 3;
+        static final int TEMP = 4;
 
         private final int type;
         private final float density;
@@ -656,6 +658,17 @@ public class MultiActivity extends Activity {
                     canvas.drawLine(cx + r * 0.86f, cy + r * 0.5f, cx, h * 0.90f, paint);
                     paint.setStyle(Paint.Style.FILL);
                     canvas.drawCircle(cx, cy, r * 0.38f, paint);
+                    break;
+                }
+                case TEMP: {
+                    // 温度计：细管加底部液泡
+                    float cx = w / 2f;
+                    rect.set(cx - w * 0.11f, h * 0.10f, cx + w * 0.11f, h * 0.70f);
+                    canvas.drawRoundRect(rect, w * 0.11f, w * 0.11f, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0xFFFF9F0A);
+                    canvas.drawCircle(cx, h * 0.72f, w * 0.18f, paint);
+                    canvas.drawRect(cx - w * 0.04f, h * 0.38f, cx + w * 0.04f, h * 0.70f, paint);
                     break;
                 }
                 default:
@@ -826,6 +839,7 @@ public class MultiActivity extends Activity {
         volatile String statIp = "";
         volatile String statCpu = "";
         volatile String statBattery = "";
+        volatile String statCpuTemp = "";
         volatile String statLocation = "";
         volatile String statCoords = "";
         volatile long locTime = 0;
@@ -931,6 +945,7 @@ public class MultiActivity extends Activity {
     private LinearLayout statsRow;
     private StatIcon statBatteryIcon;
     private TextView statBatteryTv;
+    private TextView statTempTv;
     private TextView statRamTv;
     private TextView statStorageTv;
     private TextView statLocTv;
@@ -2635,12 +2650,21 @@ public class MultiActivity extends Activity {
 
         // 主窗口按钮大一些；小窗口按宽度缩小，保证三个放得下
         int btn = focused ? dp(40) : Math.max(1, Math.min(dp(30), (cw - 2 * pad - dp(4)) / 3));
-        for (int i = 0; i < slot.monitorBar.getChildCount(); i++) {
-            slot.monitorBar.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(btn, btn));
-        }
-        FrameLayout.LayoutParams barLp = (FrameLayout.LayoutParams) slot.monitorBar.getLayoutParams();
         // 全屏时顶部和底部都有浮动控制栏，按钮改为竖排贴在右侧
         boolean side = maximized && focused;
+        // 图标之间原有的空白约为按钮边长的 0.42；主窗口放大到 1.5 倍，小窗口 1.2 倍
+        int gap = Math.round(btn * 0.42f * (focused ? 0.5f : 0.2f));
+        // 按钮大小不变：小窗口太窄时只收窄间隙
+        if (!side) gap = Math.max(0, Math.min(gap, (cw - 2 * pad - 3 * btn) / 2));
+        for (int i = 0; i < slot.monitorBar.getChildCount(); i++) {
+            LinearLayout.LayoutParams keyLp = new LinearLayout.LayoutParams(btn, btn);
+            if (i > 0) {
+                if (side) keyLp.topMargin = gap;
+                else keyLp.leftMargin = gap;
+            }
+            slot.monitorBar.getChildAt(i).setLayoutParams(keyLp);
+        }
+        FrameLayout.LayoutParams barLp = (FrameLayout.LayoutParams) slot.monitorBar.getLayoutParams();
         slot.monitorBar.setOrientation(side ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         barLp.gravity = side ? Gravity.END | Gravity.CENTER_VERTICAL
                 : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
@@ -3097,10 +3121,12 @@ public class MultiActivity extends Activity {
         row.setBackground(bg);
         statBatteryIcon = new StatIcon(this, StatIcon.BATTERY);
         statBatteryTv = statText();
+        statTempTv = statText();
         statRamTv = statText();
         statStorageTv = statText();
         statLocTv = statText();
         addStatCell(row, statBatteryIcon, statBatteryTv, 0.8f, false);
+        addStatCell(row, new StatIcon(this, StatIcon.TEMP), statTempTv, 0.85f, true);
         addStatCell(row, new StatIcon(this, StatIcon.CHIP), statRamTv, 1.15f, true);
         addStatCell(row, new StatIcon(this, StatIcon.STORAGE), statStorageTv, 1.3f, true);
         addStatCell(row, new StatIcon(this, StatIcon.PIN), statLocTv, 1.15f, true);
@@ -3125,6 +3151,7 @@ public class MultiActivity extends Activity {
         }
         int color = level <= 0.2f ? 0xFFFF453A : (level <= 0.4f ? 0xFFFF9F0A : 0xFF34C759);
         statBatteryIcon.setLevel(level, color);
+        setTextIfChanged(statTempTv, orDash(info.statCpuTemp));
         setTextIfChanged(statRamTv, orDash(info.statRam));
         setTextIfChanged(statStorageTv, orDash(info.statStorage));
         String loc = info.statLocation;
@@ -3163,6 +3190,7 @@ public class MultiActivity extends Activity {
     private String statsLine(Slot f) {
         List<String> parts = new ArrayList<>();
         if (!TextUtils.isEmpty(f.statBattery)) parts.add("电量 " + f.statBattery);
+        if (!TextUtils.isEmpty(f.statCpuTemp)) parts.add("CPU " + f.statCpuTemp);
         if (!TextUtils.isEmpty(f.statRam)) parts.add("运存 " + f.statRam);
         if (!TextUtils.isEmpty(f.statStorage)) parts.add("内存 " + f.statStorage);
         if (!TextUtils.isEmpty(f.statLocation)) parts.add("定位 " + f.statLocation);
@@ -3186,6 +3214,7 @@ public class MultiActivity extends Activity {
             }
         }
         if (list.isEmpty()) return list;
+        if (!TextUtils.isEmpty(slot.statCpuTemp)) list.add(new String[]{"CPU 温度", slot.statCpuTemp});
         if (!TextUtils.isEmpty(slot.statRam)) list.add(new String[]{"运存（已用 / 总量）", slot.statRam});
         if (!TextUtils.isEmpty(slot.statStorage)) list.add(new String[]{"内存（已用 / 总量）", slot.statStorage});
         list.add(new String[]{"定位", TextUtils.isEmpty(slot.statLocation) ? "正在读取…" : slot.statLocation});
@@ -3306,7 +3335,11 @@ public class MultiActivity extends Activity {
                         "cat /proc/meminfo; echo @@SEP; df /data; echo @@SEP; cat /proc/uptime; "
                                 + "echo @@SEP; ip -4 addr show wlan0; echo @@SEP; "
                                 + "getprop ro.soc.manufacturer; getprop ro.soc.model; "
-                                + "getprop ro.board.platform; getprop ro.hardware.chipname");
+                                + "getprop ro.board.platform; getprop ro.hardware.chipname; "
+                                // CPU 温度：先问系统温控服务，读不到再看内核的温度节点
+                                + "echo @@SEP; dumpsys thermalservice; echo @@SEP; "
+                                + "for z in /sys/class/thermal/thermal_zone*; do "
+                                + "echo \"$(cat $z/type) $(cat $z/temp)\"; done 2>/dev/null");
                 parseExtraStats(slot, extras == null ? "" : extras);
                 slot.statBattery = "未知".equals(level) ? "" : level;
                 if (!TextUtils.isEmpty(model)) {
@@ -3393,9 +3426,48 @@ public class MultiActivity extends Activity {
         return String.valueOf(Math.round(kb / 1048576.0));
     }
 
+    private static final Pattern HAL_TEMP =
+            Pattern.compile("mValue=([0-9.]+), mType=0,");
+
+    /**
+     * 取 CPU 各核心/簇里最高的温度。thermalservice 里 mType=0 表示 CPU；
+     * 旧系统没有这个服务时，改用 /sys/class/thermal 里名字含 cpu 的节点。读不到返回空串。
+     */
+    static String parseCpuTemp(String service, String zones) {
+        float max = 0;
+        // 优先用 HAL 的实时值，前面的 Cached 段可能是旧数据
+        int hal = service.indexOf("Current temperatures from HAL");
+        Matcher m = HAL_TEMP.matcher(hal >= 0 ? service.substring(hal) : service);
+        while (m.find()) {
+            try {
+                float v = Float.parseFloat(m.group(1));
+                if (v > 0 && v < 150) max = Math.max(max, v);
+            } catch (NumberFormatException ignored) {
+                // 跳过异常值
+            }
+        }
+        if (max == 0) {
+            for (String line : zones.split("\\r?\\n")) {
+                String[] f = line.trim().split("\\s+");
+                if (f.length != 2 || !f[0].toLowerCase(Locale.US).contains("cpu")) continue;
+                try {
+                    float v = Float.parseFloat(f[1]);
+                    if (v >= 1000) v /= 1000f; // 多数内核用毫摄氏度
+                    if (v > 0 && v < 150) max = Math.max(max, v);
+                } catch (NumberFormatException ignored) {
+                    // 跳过异常值
+                }
+            }
+        }
+        return max == 0 ? "" : Math.round(max) + "°C";
+    }
+
     /** 解析 meminfo / df / uptime / ip 的输出，得到摘要用的文字。 */
     private void parseExtraStats(Slot slot, String text) {
         String[] parts = text.split("@@SEP");
+        // 温度每次都覆盖：读不到就显示 "--"，不留旧值
+        slot.statCpuTemp = parseCpuTemp(parts.length > 5 ? parts[5] : "",
+                parts.length > 6 ? parts[6] : "");
         try {
             if (parts.length > 0) {
                 long total = 0;
