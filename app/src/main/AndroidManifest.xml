@@ -29,19 +29,8 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
-        <activity
-            android:name=".SettingActivity"
-            android:exported="false" />
 
-        <activity
-            android:name=".AdbShellActivity"
-            android:exported="false" />
 
-        <service
-            android:name=".Scrcpy"
-            android:enabled="true"
-            android:exported="true" />
-        <service android:name=".FloatService" />
         <service
             android:name=".KeepAliveService"
             android:exported="false"

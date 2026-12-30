@@ -68,16 +68,7 @@
 The `libadb.so` files in `app/src/main/jniLibs/` are built from
 [lzhiyong/android-sdk-tools](https://github.com/lzhiyong/android-sdk-tools).
 
-That project's sources are vendored in [`platform-tools/`](platform-tools)
-(see [VENDOR.md](platform-tools/VENDOR.md)), and
-[`.github/workflows/build-adb.yml`](.github/workflows/build-adb.yml) builds the four ABIs
-from the vendored copy. The build no longer downloads the upstream repository,
-so force-pushes there can't break it.
-
-> Note: [`platform-tools/`](platform-tools) builds platform-tools **36.0.0**
-> (API 30, Android 11+), while [`platform-tools-34/`](platform-tools-34)
-> builds platform-tools **34.0.0** for **API 24 (Android 7.0+)**, matching the
-> existing `jniLibs` binaries. Their workflows are
-> [`build-adb.yml`](.github/workflows/build-adb.yml) and
-> [`build-adb-34.yml`](.github/workflows/build-adb-34.yml).
-
+That project's sources are vendored in [`platform-tools-34/`](platform-tools-34)
+(see [VENDOR.md](platform-tools-34/VENDOR.md)). It builds platform-tools **34.0.0**
+for **API 24 (Android 7.0+)**;
+[`.github/workflows/build-adb-34.yml`](.github/workflows/build-adb-34.yml) builds the four ABIs.
