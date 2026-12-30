@@ -937,9 +937,31 @@ public class MultiActivity extends Activity {
         }
     }
 
+    /** 最近一次回到界面的时间，用于识别“离开期间断开、回来后才发现”的连接。 */
+    private volatile long resumedAt = 0;
+    private static final long RECONNECT_AFTER_RESUME_MS = 15_000;
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // 必须在还处于前台时启动；有连接才需要
+        for (Slot slot : slots) {
+            if (slot != null && slot.active) {
+                try {
+                    startService(new Intent(this, KeepAliveService.class));
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "keep alive not started: " + e);
+                }
+                break;
+            }
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        stopService(new Intent(this, KeepAliveService.class));
+        resumedAt = android.os.SystemClock.elapsedRealtime();
         // 离开界面期间（例如打开系统文件选择器）掉线的窗口，回来后自动重连
         for (Slot slot : slots) {
             if (slot != null && slot.active && slot.state == 2) reconnect(slot);
@@ -949,6 +971,7 @@ public class MultiActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        stopService(new Intent(this, KeepAliveService.class));
         AdbHelper.setResetListener(null);
         AdbHelper.setStreamingCheck(null);
         getWindow().getDecorView().removeCallbacks(statusTicker);
@@ -1219,7 +1242,7 @@ public class MultiActivity extends Activity {
         GradientDrawable maxBg = outlinedBg(0xB318181B, COLOR_LINE);
         maxBg.setShape(GradientDrawable.OVAL);
         maximizeButton.setBackground(maxBg);
-        maximizeButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        maximizeButton.setForeground(maximizeIcon());
         maximizeButton.setElevation(dp(13));
         maximizeButton.setVisibility(View.GONE);
         maximizeButton.setOnClickListener(v -> setMaximized(!maximized));
@@ -2241,7 +2264,6 @@ public class MultiActivity extends Activity {
 
     private void updateMaximizeButton(Slot focus, int x, int y) {
         maximizeButton.setVisibility(focus.active ? View.VISIBLE : View.GONE);
-        maximizeButton.setText("⤢");
         maximizeButton.setContentDescription("窗口最大化");
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(36), dp(36));
         lp.gravity = Gravity.TOP | Gravity.START;
@@ -2286,6 +2308,51 @@ public class MultiActivity extends Activity {
         toolBar.setScaleY(ui);
         setHeight(barWrap, height);
         return height;
+    }
+
+    /** 四个角的方框图标，上下左右对称（字符图标在不同字体里位置和形状不一）。 */
+    private android.graphics.drawable.Drawable maximizeIcon() {
+        final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.WHITE);
+        paint.setStyle(android.graphics.Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2));
+        paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        return new android.graphics.drawable.Drawable() {
+            @Override
+            public void draw(android.graphics.Canvas canvas) {
+                float cx = getBounds().exactCenterX();
+                float cy = getBounds().exactCenterY();
+                float half = getBounds().width() * 0.22f;
+                float arm = half * 0.65f;
+                for (int sx = -1; sx <= 1; sx += 2) {
+                    for (int sy = -1; sy <= 1; sy += 2) {
+                        float x = cx + sx * half;
+                        float y = cy + sy * half;
+                        android.graphics.Path corner = new android.graphics.Path();
+                        corner.moveTo(x - sx * arm, y);
+                        corner.lineTo(x, y);
+                        corner.lineTo(x, y - sy * arm);
+                        canvas.drawPath(corner, paint);
+                    }
+                }
+            }
+
+            @Override
+            public void setAlpha(int alpha) {
+                paint.setAlpha(alpha);
+            }
+
+            @Override
+            public void setColorFilter(android.graphics.ColorFilter filter) {
+                paint.setColorFilter(filter);
+            }
+
+            @Override
+            public int getOpacity() {
+                return android.graphics.PixelFormat.TRANSLUCENT;
+            }
+        };
     }
 
     private void setMaximized(boolean value) {
@@ -6513,7 +6580,14 @@ public class MultiActivity extends Activity {
                         && session.get_remote_device_resolution()[0] == 0;
                 slot.state = 2;
                 slot.session = null;
-                if (neverShown) runOnUiThread(() -> fallbackAppWindow(slot));
+                if (neverShown) {
+                    runOnUiThread(() -> fallbackAppWindow(slot));
+                } else if (android.os.SystemClock.elapsedRealtime() - resumedAt < RECONNECT_AFTER_RESUME_MS) {
+                    // 后台期间已经断开，但读取线程回到界面后才发现：同样自动重连
+                    runOnUiThread(() -> {
+                        if (slot.active && slot.state == 2 && slot.session == null) reconnect(slot);
+                    });
+                }
             }
         });
         if (slot.isApp) session.setStartApp(slot.appPkg);
