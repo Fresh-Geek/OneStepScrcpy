@@ -257,6 +257,8 @@ public class MultiActivity extends Activity {
         static final int FILE = 15;
         static final int MONITOR = 16;
         static final int RECORD = 17;
+        static final int SOUND = 18;
+        static final int CAMERA_SWITCH = 19;
 
         private int type;
         private final int color;
@@ -380,6 +382,40 @@ public class MultiActivity extends Activity {
                     paint.setStyle(Paint.Style.STROKE);
                     break;
                 }
+                case SOUND:
+                    // 喇叭：开启时带声波，静音时带叉
+                    path.reset();
+                    path.moveTo(cx - s, cy - s * 0.35f);
+                    path.lineTo(cx - s * 0.55f, cy - s * 0.35f);
+                    path.lineTo(cx, cy - s * 0.85f);
+                    path.lineTo(cx, cy + s * 0.85f);
+                    path.lineTo(cx - s * 0.55f, cy + s * 0.35f);
+                    path.lineTo(cx - s, cy + s * 0.35f);
+                    path.close();
+                    canvas.drawPath(path, paint);
+                    if (active) {
+                        rect.set(cx - s * 0.2f, cy - s * 0.5f, cx + s * 0.6f, cy + s * 0.5f);
+                        canvas.drawArc(rect, -60, 120, false, paint);
+                        rect.set(cx - s * 0.3f, cy - s * 0.9f, cx + s * 1.1f, cy + s * 0.9f);
+                        canvas.drawArc(rect, -55, 110, false, paint);
+                    } else {
+                        canvas.drawLine(cx + s * 0.4f, cy - s * 0.35f, cx + s * 1.1f, cy + s * 0.35f, paint);
+                        canvas.drawLine(cx + s * 0.4f, cy + s * 0.35f, cx + s * 1.1f, cy - s * 0.35f, paint);
+                    }
+                    break;
+                case CAMERA_SWITCH:
+                    // 相机机身，中间两个首尾相接的箭头
+                    rect.set(cx - s * 1.15f, cy - s * 0.75f, cx + s * 1.15f, cy + s * 0.95f);
+                    canvas.drawRoundRect(rect, s * 0.25f, s * 0.25f, paint);
+                    canvas.drawLine(cx - s * 0.4f, cy - s * 1.05f, cx + s * 0.4f, cy - s * 1.05f, paint);
+                    rect.set(cx - s * 0.5f, cy - s * 0.4f, cx + s * 0.5f, cy + s * 0.6f);
+                    canvas.drawArc(rect, 200, 130, false, paint);
+                    canvas.drawArc(rect, 20, 130, false, paint);
+                    canvas.drawLine(cx + s * 0.43f, cy - s * 0.15f, cx + s * 0.5f, cy - s * 0.45f, paint);
+                    canvas.drawLine(cx + s * 0.43f, cy - s * 0.15f, cx + s * 0.15f, cy - s * 0.2f, paint);
+                    canvas.drawLine(cx - s * 0.43f, cy + s * 0.35f, cx - s * 0.5f, cy + s * 0.65f, paint);
+                    canvas.drawLine(cx - s * 0.43f, cy + s * 0.35f, cx - s * 0.15f, cy + s * 0.4f, paint);
+                    break;
                 case MONITOR:
                     // 摄像机：机身加右侧镜头
                     rect.set(cx - s * 1.1f, cy - s * 0.7f, cx + s * 0.35f, cy + s * 0.7f);
@@ -749,6 +785,12 @@ public class MultiActivity extends Activity {
         Recorder recorder;
         long recordRetryAt = 0;
         TextView recordMark;
+        // 监控模式下窗口底部的三个按钮：声音、切换摄像头、录像
+        LinearLayout monitorBar;
+        IconButton soundBtn;
+        IconButton cameraBtn;
+        IconButton slotRecordBtn;
+        long cameraSwitchedAt = 0;
         // 0=未连接 1=连接中 2=已断开/失败
         volatile int state = 0;
         volatile boolean focused = false;
@@ -877,7 +919,8 @@ public class MultiActivity extends Activity {
     private IconButton toolsBtn;
     private IconButton topAppsBtn;
     private IconButton monitorBtn;
-    private IconButton recordBtn;
+    // 监控模式下唯一出声的窗口；null 表示全部静音
+    private Slot audibleSlot;
     private android.os.PowerManager.WakeLock recordWakeLock;
     private android.net.wifi.WifiManager.WifiLock recordWifiLock;
     // 监控模式：主窗口手机改传摄像头画面。不保存，重新打开 App 回到屏幕镜像
@@ -1144,24 +1187,12 @@ public class MultiActivity extends Activity {
         // 信息卡右上角：常用应用收起/展开（九宫格）+ 设置（齿轮），浅灰圆底深色图标
         monitorBtn = iconButton(IconButton.MONITOR, v -> toggleMonitorMode());
         monitorBtn.setLabel("");
-        monitorBtn.setContentDescription("切换监控模式，长按设置摄像头和麦克风");
+        monitorBtn.setContentDescription("切换监控模式");
         monitorBtn.setBackground(circleBg());
         monitorBtn.setActive(monitorMode);
-        monitorBtn.setOnLongClickListener(v -> {
-            showMonitorMenu();
-            return true;
-        });
         LinearLayout.LayoutParams monitorLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         monitorLp.leftMargin = dp(8);
         titleRow.addView(monitorBtn, monitorLp);
-        recordBtn = iconButton(IconButton.RECORD, v -> toggleRecording());
-        recordBtn.setLabel("");
-        recordBtn.setContentDescription("录制或停止录制主窗口");
-        recordBtn.setBackground(circleBg());
-        recordBtn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams recordLp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        recordLp.leftMargin = dp(6);
-        titleRow.addView(recordBtn, recordLp);
         topAppsBtn = iconButton(IconButton.APPS, v -> toggleAppsHidden());
         topAppsBtn.setLabel("");
         topAppsBtn.setContentDescription("收起或展开常用应用");
@@ -1673,6 +1704,20 @@ public class MultiActivity extends Activity {
             return handleThumbnailTouch(slot, v, event);
         });
 
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackground(roundedBg(0xB318181B));
+        bar.setClickable(true); // 按钮之间的空隙不要把触摸漏给下面的画面
+        bar.setElevation(dp(1));
+        bar.setVisibility(View.GONE);
+        slot.monitorBar = bar;
+        slot.soundBtn = monitorBarButton(bar, IconButton.SOUND, v -> toggleSound(slot));
+        slot.cameraBtn = monitorBarButton(bar, IconButton.CAMERA_SWITCH, v -> switchCamera(slot));
+        slot.slotRecordBtn = monitorBarButton(bar, IconButton.RECORD, v -> toggleRecording(slot));
+        frame.addView(bar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+
         // 拖放落点提示：外部文件拖入 / 应用内文件拖到此窗口时显示。
         // DragEvent 与触摸转发是两套机制，不影响现有手势。
         TextView dropHint = new TextView(this);
@@ -1694,6 +1739,7 @@ public class MultiActivity extends Activity {
         plus.setOnDragListener(dragListener);
         status.setOnDragListener(dragListener);
         handle.setOnDragListener(dragListener);
+        bar.setOnDragListener(dragListener);
         return frame;
     }
 
@@ -2587,6 +2633,21 @@ public class MultiActivity extends Activity {
         stlp.topMargin = handleH;
         slot.statusView.setLayoutParams(stlp);
 
+        // 主窗口按钮大一些；小窗口按宽度缩小，保证三个放得下
+        int btn = focused ? dp(40) : Math.max(1, Math.min(dp(30), (cw - 2 * pad - dp(4)) / 3));
+        for (int i = 0; i < slot.monitorBar.getChildCount(); i++) {
+            slot.monitorBar.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(btn, btn));
+        }
+        FrameLayout.LayoutParams barLp = (FrameLayout.LayoutParams) slot.monitorBar.getLayoutParams();
+        // 全屏时顶部和底部都有浮动控制栏，按钮改为竖排贴在右侧
+        boolean side = maximized && focused;
+        slot.monitorBar.setOrientation(side ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        barLp.gravity = side ? Gravity.END | Gravity.CENTER_VERTICAL
+                : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        barLp.rightMargin = side ? dp(10) : 0;
+        barLp.bottomMargin = side ? 0 : focused ? dp(10) : dp(3);
+        slot.monitorBar.setLayoutParams(barLp);
+
         slot.letterbox.setVisibility(slot.active ? View.VISIBLE : View.GONE);
         slot.view.setVisibility(slot.active ? View.VISIBLE : View.GONE);
         slot.plus.setVisibility(slot.active ? View.GONE : View.VISIBLE);
@@ -2721,8 +2782,9 @@ public class MultiActivity extends Activity {
         monitorMode = !monitorMode;
         monitorBtn.setActive(monitorMode);
         if (!monitorMode) stopAllRecordings();
+        audibleSlot = null; // 进出监控模式都从全部静音开始
         updateRecordUi();
-        toast(monitorMode ? "监控模式：正在打开摄像头（长按此键可切换前后摄像头、麦克风）"
+        toast(monitorMode ? "监控模式：正在打开摄像头"
                 : "已退出监控模式");
         restartMainSlots();
     }
@@ -2733,29 +2795,6 @@ public class MultiActivity extends Activity {
         return f.isApp && f.parent != null ? f.parent : f;
     }
 
-    /** 前后摄像头和麦克风按设备保存。 */
-    private void showMonitorMenu() {
-        final Slot phone = focusPhone();
-        if (!phone.active) {
-            toast("先点窗口里的 + 添加一台手机");
-            return;
-        }
-        final String addr = phone.addr;
-        final boolean front = prefs.getBoolean("monitor_front_" + addr, false);
-        final boolean mic = prefs.getBoolean("monitor_mic_" + addr, false);
-        showMenuDialog("监控设置 · " + slotTitle(phone), new String[]{
-                front ? "改用后置摄像头" : "改用前置摄像头",
-                mic ? "关闭麦克风" : "打开麦克风"}, which -> {
-            if (which == 0) prefs.edit().putBoolean("monitor_front_" + addr, !front).apply();
-            else prefs.edit().putBoolean("monitor_mic_" + addr, !mic).apply();
-            if (monitorMode) {
-                for (Slot slot : slots) {
-                    if (slot.active && !slot.isApp && addr.equals(slot.addr)) reconnect(slot);
-                }
-            }
-        });
-    }
-
     /** 重新连接所有主窗口手机；应用小窗保持原样（同一台手机的摄像头不能开两次）。 */
     private void restartMainSlots() {
         for (Slot slot : slots) {
@@ -2763,26 +2802,66 @@ public class MultiActivity extends Activity {
         }
     }
 
-    /** 只播放主窗口那台手机的声音。 */
+    /** 同一时间最多一台出声。监控模式由声音按钮决定，屏幕镜像时跟随主窗口。 */
     private void updateAudioRouting() {
-        Slot audible = focusPhone();
+        Slot audible = monitorMode ? audibleSlot : focusPhone();
         for (Slot slot : slots) {
             Session s = slot.session;
             if (s != null) s.setPlaybackEnabled(slot == audible);
         }
     }
 
+    // ---- 监控模式的窗口按钮
+
+    private IconButton monitorBarButton(LinearLayout bar, int type, View.OnClickListener listener) {
+        IconButton b = new IconButton(this, type, Color.WHITE);
+        pressable(b);
+        b.setOnClickListener(listener);
+        b.setContentDescription(type == IconButton.SOUND ? "打开或关闭这个窗口的声音"
+                : type == IconButton.CAMERA_SWITCH ? "切换前后摄像头" : "录制或停止录制这个窗口");
+        bar.addView(b, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        return b;
+    }
+
+    private void toggleSound(Slot slot) {
+        Session s = slot.session;
+        if (audibleSlot != slot) {
+            if (s == null || !isConnected(slot)) {
+                toast(slotTitle(slot) + " 还没有连上");
+                return;
+            }
+            if (!slot.sessionAudio || s.audioUnavailable) {
+                toast(slotTitle(slot) + "：采集不到声音");
+                return;
+            }
+        }
+        audibleSlot = audibleSlot == slot ? null : slot;
+        updateAudioRouting();
+        updateRecordUi();
+    }
+
+    /** 前后摄像头按设备保存；只重连这一个窗口，正在录的话会另起一段接着录。 */
+    private void switchCamera(Slot slot) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - slot.cameraSwitchedAt < 2000) return;
+        slot.cameraSwitchedAt = now;
+        String key = "monitor_front_" + slot.addr;
+        boolean front = !prefs.getBoolean(key, false);
+        prefs.edit().putBoolean(key, front).apply();
+        toast(slotTitle(slot) + (front ? "：切换到前置摄像头" : "：切换到后置摄像头"));
+        reconnect(slot);
+    }
+
     // ---- 录像
 
-    private void toggleRecording() {
-        final Slot phone = focusPhone();
+    private void toggleRecording(final Slot phone) {
         if (phone.recorder != null) {
             stopRecording(phone);
             return;
         }
         Session s = phone.session;
         if (!phone.active || !phone.camera || s == null || !isConnected(phone)) {
-            toast("主窗口的监控画面还没有连上");
+            toast(slotTitle(phone) + " 的监控画面还没有连上");
             return;
         }
         phone.recorder = new Recorder(this, slotTitle(phone), phone.rotation,
@@ -2793,7 +2872,8 @@ public class MultiActivity extends Activity {
                 }));
         s.setRecorder(phone.recorder);
         updateRecordUi();
-        toast("开始录制 " + slotTitle(phone) + (phone.sessionAudio ? "（含声音）" : "（无声音，长按监控键可开麦克风）"));
+        toast("开始录制 " + slotTitle(phone)
+                + (phone.sessionAudio && !s.audioUnavailable ? "（含声音）" : "（采集不到声音，只录画面）"));
     }
 
     private void stopRecording(Slot phone) {
@@ -2820,9 +2900,17 @@ public class MultiActivity extends Activity {
             any |= on;
             if (slot.recordMark != null) slot.recordMark.setVisibility(on ? View.VISIBLE : View.GONE);
         }
-        if (recordBtn != null) {
-            recordBtn.setVisibility(monitorMode ? View.VISIBLE : View.GONE);
-            recordBtn.setActive(focusPhone().recorder != null);
+        for (Slot slot : slots) {
+            if (slot.monitorBar == null) continue;
+            boolean show = monitorMode && slot.active && !slot.isApp;
+            slot.monitorBar.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (!show) continue;
+            // 不支持摄像头的手机（低于 Android 12）只留声音按钮
+            int cameraOnly = slot.camera ? View.VISIBLE : View.GONE;
+            slot.cameraBtn.setVisibility(cameraOnly);
+            slot.slotRecordBtn.setVisibility(cameraOnly);
+            slot.soundBtn.setActive(slot == audibleSlot);
+            slot.slotRecordBtn.setActive(slot.recorder != null);
         }
         holdAwake(any);
     }
@@ -5012,6 +5100,7 @@ public class MultiActivity extends Activity {
 
     private void removePhoneNow(Slot slot) {
         stopRecording(slot);
+        if (audibleSlot == slot) audibleSlot = null;
         // 移除一台手机时，它名下的应用窗口一起关闭
         if (!slot.isApp) {
             for (Slot other : slots) {
@@ -6780,8 +6869,7 @@ public class MultiActivity extends Activity {
             }
             final boolean wantCamera = monitorMode && !slot.isApp;
             if (wantCamera) {
-                options.useCamera(prefs.getBoolean("monitor_front_" + slot.addr, false) ? "front" : "back",
-                        prefs.getBoolean("monitor_mic_" + slot.addr, false));
+                options.useCamera(prefs.getBoolean("monitor_front_" + slot.addr, false) ? "front" : "back");
             }
 
             SendCommands send = new SendCommands();

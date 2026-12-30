@@ -68,8 +68,10 @@ public class Session {
     private volatile Socket audioSocket;
     /** 画面离开界面时声音也静音（与旧版一致）。 */
     private volatile boolean audioMuted = false;
-    /** 只有主窗口那台出声；录像不受影响。 */
+    /** 同一时间只有一台出声；录像不受影响。 */
     private volatile boolean playback = true;
+    /** 被控端报告采集不了声音。 */
+    public volatile boolean audioUnavailable = false;
     private volatile boolean paused = false;
     // 录像：以下字段在 recordLock 内读写
     private final Object recordLock = new Object();
@@ -468,6 +470,7 @@ public class Session {
         try {
             int codec = in.readInt();
             if (codec == 0 || codec == 1) {
+                audioUnavailable = true;
                 // 被控手机无法采集声音（需要 Android 11 以上，Android 11 启动时需解锁亮屏）
                 Log.w("Scrcpy", "[" + id + "] audio disabled by server, code=" + codec);
                 return;

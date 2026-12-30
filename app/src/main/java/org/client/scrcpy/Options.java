@@ -33,10 +33,10 @@ public class Options {
     }
 
     /** 开启摄像头模式；mic 表示是否传麦克风声音。 */
-    public void useCamera(String facing, boolean mic) {
+    public void useCamera(String facing) {
         fallbackAudio = enableAudioForward;
         cameraFacing = facing;
-        enableAudioForward = mic;
+        enableAudioForward = true; // 麦克风总是采集：录像要带声音，是否播放由界面决定
     }
 
     /** 退回屏幕镜像。 */
