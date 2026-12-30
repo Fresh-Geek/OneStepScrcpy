@@ -256,6 +256,7 @@ public class MultiActivity extends Activity {
         static final int CLIP = 14;
         static final int FILE = 15;
         static final int MONITOR = 16;
+        static final int RECORD = 17;
 
         private int type;
         private final int color;
@@ -364,6 +365,21 @@ public class MultiActivity extends Activity {
                         canvas.drawArc(rect, -45, 90, false, paint);
                     }
                     break;
+                case RECORD: {
+                    // 未录制：圆圈加圆点；录制中：红色圆圈加方块
+                    if (active) paint.setColor(0xFFEF4444);
+                    canvas.drawCircle(cx, cy, s, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0xFFEF4444);
+                    if (active) {
+                        rect.set(cx - s * 0.42f, cy - s * 0.42f, cx + s * 0.42f, cy + s * 0.42f);
+                        canvas.drawRoundRect(rect, s * 0.1f, s * 0.1f, paint);
+                    } else {
+                        canvas.drawCircle(cx, cy, s * 0.45f, paint);
+                    }
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
                 case MONITOR:
                     // 摄像机：机身加右侧镜头
                     rect.set(cx - s * 1.1f, cy - s * 0.7f, cx + s * 0.35f, cy + s * 0.7f);
@@ -729,6 +745,10 @@ public class MultiActivity extends Activity {
         volatile boolean camera = false;
         volatile boolean sessionAudio = false;
         volatile int generation = 0;
+        // 正在录像时非空；重新连接后接着录（另起一段）
+        Recorder recorder;
+        long recordRetryAt = 0;
+        TextView recordMark;
         // 0=未连接 1=连接中 2=已断开/失败
         volatile int state = 0;
         volatile boolean focused = false;
@@ -857,6 +877,9 @@ public class MultiActivity extends Activity {
     private IconButton toolsBtn;
     private IconButton topAppsBtn;
     private IconButton monitorBtn;
+    private IconButton recordBtn;
+    private android.os.PowerManager.WakeLock recordWakeLock;
+    private android.net.wifi.WifiManager.WifiLock recordWifiLock;
     // 监控模式：主窗口手机改传摄像头画面。不保存，重新打开 App 回到屏幕镜像
     private volatile boolean monitorMode = false;
     private long monitorToggledAt = 0;
@@ -941,6 +964,7 @@ public class MultiActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        stopped = false;
         for (Slot slot : slots) {
             final Session s = slot == null ? null : slot.session;
             if (s != null && slot.surface != null) new Thread(s::resume).start();
@@ -950,11 +974,15 @@ public class MultiActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        stopped = true;
         for (Slot slot : slots) {
             Session s = slot == null ? null : slot.session;
             if (s != null) s.pause();
         }
     }
+
+    /** 界面是否不可见；这期间新建的会话（录像断线重连）不解码、不出声。 */
+    private boolean stopped = false;
 
     /** 最近一次回到界面的时间，用于识别“离开期间断开、回来后才发现”的连接。 */
     private volatile long resumedAt = 0;
@@ -994,6 +1022,7 @@ public class MultiActivity extends Activity {
         AdbHelper.setResetListener(null);
         AdbHelper.setStreamingCheck(null);
         getWindow().getDecorView().removeCallbacks(statusTicker);
+        stopAllRecordings();
         iconLoader.shutdown();
         stopAll();
     }
@@ -1125,6 +1154,14 @@ public class MultiActivity extends Activity {
         LinearLayout.LayoutParams monitorLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         monitorLp.leftMargin = dp(8);
         titleRow.addView(monitorBtn, monitorLp);
+        recordBtn = iconButton(IconButton.RECORD, v -> toggleRecording());
+        recordBtn.setLabel("");
+        recordBtn.setContentDescription("录制或停止录制主窗口");
+        recordBtn.setBackground(circleBg());
+        recordBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams recordLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        recordLp.leftMargin = dp(6);
+        titleRow.addView(recordBtn, recordLp);
         topAppsBtn = iconButton(IconButton.APPS, v -> toggleAppsHidden());
         topAppsBtn.setLabel("");
         topAppsBtn.setContentDescription("收起或展开常用应用");
@@ -1491,10 +1528,24 @@ public class MultiActivity extends Activity {
         handle.setGravity(Gravity.CENTER);
         handle.setVisibility(View.GONE);
         slot.handle = handle;
+        TextView mark = new TextView(this);
+        mark.setText("● REC");
+        mark.setTextColor(0xFFEF4444);
+        mark.setTextSize(barTextUnit(), 10);
+        mark.setTypeface(Typeface.DEFAULT_BOLD);
+        mark.setPadding(dp(6), dp(2), dp(6), dp(2));
+        mark.setBackgroundColor(0x99000000);
+        mark.setVisibility(View.GONE);
+        slot.recordMark = mark;
         FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, dp(HANDLE_HEIGHT_DP));
         hlp.gravity = Gravity.TOP | Gravity.START;
         frame.addView(handle, hlp);
+        FrameLayout.LayoutParams markLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.START);
+        markLp.setMargins(dp(4), dp(4), 0, 0);
+        frame.addView(slot.recordMark, markLp);
         handle.setOnTouchListener(new View.OnTouchListener() {
             private float downX, downY;
             @Override public boolean onTouch(View v, MotionEvent ev) {
@@ -2602,6 +2653,13 @@ public class MultiActivity extends Activity {
             }
             slot.statusView.setText(styledStatus);
 
+            // 录像中的设备掉线了：每 10 秒重连一次，连上后接着录
+            if (slot.recorder != null && slot.state == 2 && slot.session == null
+                    && SystemClock.elapsedRealtime() - slot.recordRetryAt > 10_000) {
+                slot.recordRetryAt = SystemClock.elapsedRealtime();
+                reconnect(slot);
+            }
+
             int[] r = remoteSize(slot);
             if (r[0] != slot.laidW || r[1] != slot.laidH) {
                 sizeChanged = true;
@@ -2662,20 +2720,39 @@ public class MultiActivity extends Activity {
         monitorToggledAt = now;
         monitorMode = !monitorMode;
         monitorBtn.setActive(monitorMode);
+        if (!monitorMode) stopAllRecordings();
+        updateRecordUi();
         toast(monitorMode ? "监控模式：正在打开摄像头（长按此键可切换前后摄像头、麦克风）"
                 : "已退出监控模式");
         restartMainSlots();
     }
 
+    /** 主窗口对应的手机（主窗口是应用小窗时取它所属的手机）。 */
+    private Slot focusPhone() {
+        Slot f = slots[focusIndex];
+        return f.isApp && f.parent != null ? f.parent : f;
+    }
+
+    /** 前后摄像头和麦克风按设备保存。 */
     private void showMonitorMenu() {
-        final boolean front = prefs.getBoolean("monitor_front", false);
-        final boolean mic = prefs.getBoolean("monitor_mic", false);
-        showMenuDialog("监控设置", new String[]{
+        final Slot phone = focusPhone();
+        if (!phone.active) {
+            toast("先点窗口里的 + 添加一台手机");
+            return;
+        }
+        final String addr = phone.addr;
+        final boolean front = prefs.getBoolean("monitor_front_" + addr, false);
+        final boolean mic = prefs.getBoolean("monitor_mic_" + addr, false);
+        showMenuDialog("监控设置 · " + slotTitle(phone), new String[]{
                 front ? "改用后置摄像头" : "改用前置摄像头",
-                mic ? "关闭麦克风声音" : "打开麦克风声音"}, which -> {
-            if (which == 0) prefs.edit().putBoolean("monitor_front", !front).apply();
-            else prefs.edit().putBoolean("monitor_mic", !mic).apply();
-            if (monitorMode) restartMainSlots();
+                mic ? "关闭麦克风" : "打开麦克风"}, which -> {
+            if (which == 0) prefs.edit().putBoolean("monitor_front_" + addr, !front).apply();
+            else prefs.edit().putBoolean("monitor_mic_" + addr, !mic).apply();
+            if (monitorMode) {
+                for (Slot slot : slots) {
+                    if (slot.active && !slot.isApp && addr.equals(slot.addr)) reconnect(slot);
+                }
+            }
         });
     }
 
@@ -2683,6 +2760,96 @@ public class MultiActivity extends Activity {
     private void restartMainSlots() {
         for (Slot slot : slots) {
             if (slot.active && !slot.isApp) reconnect(slot);
+        }
+    }
+
+    /** 只播放主窗口那台手机的声音。 */
+    private void updateAudioRouting() {
+        Slot audible = focusPhone();
+        for (Slot slot : slots) {
+            Session s = slot.session;
+            if (s != null) s.setPlaybackEnabled(slot == audible);
+        }
+    }
+
+    // ---- 录像
+
+    private void toggleRecording() {
+        final Slot phone = focusPhone();
+        if (phone.recorder != null) {
+            stopRecording(phone);
+            return;
+        }
+        Session s = phone.session;
+        if (!phone.active || !phone.camera || s == null || !isConnected(phone)) {
+            toast("主窗口的监控画面还没有连上");
+            return;
+        }
+        phone.recorder = new Recorder(this, slotTitle(phone), phone.rotation,
+                (recorder, reason) -> runOnUiThread(() -> {
+                    if (phone.recorder != recorder) return;
+                    toast("录像失败：" + reason);
+                    stopRecording(phone);
+                }));
+        s.setRecorder(phone.recorder);
+        updateRecordUi();
+        toast("开始录制 " + slotTitle(phone) + (phone.sessionAudio ? "（含声音）" : "（无声音，长按监控键可开麦克风）"));
+    }
+
+    private void stopRecording(Slot phone) {
+        Recorder recorder = phone.recorder;
+        if (recorder == null) return;
+        phone.recorder = null;
+        Session s = phone.session;
+        if (s != null) s.setRecorder(null);
+        recorder.endSegment();
+        updateRecordUi();
+        toast(recorder.savedCount() == 0 ? "没有录到画面"
+                : Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? "录像已保存到相册 Movies/MultiDeck"
+                : "录像已保存到应用的 Movies 文件夹");
+    }
+
+    private void stopAllRecordings() {
+        for (Slot slot : slots) stopRecording(slot);
+    }
+
+    private void updateRecordUi() {
+        boolean any = false;
+        for (Slot slot : slots) {
+            boolean on = slot.recorder != null;
+            any |= on;
+            if (slot.recordMark != null) slot.recordMark.setVisibility(on ? View.VISIBLE : View.GONE);
+        }
+        if (recordBtn != null) {
+            recordBtn.setVisibility(monitorMode ? View.VISIBLE : View.GONE);
+            recordBtn.setActive(focusPhone().recorder != null);
+        }
+        holdAwake(any);
+    }
+
+    /** 录像期间即使本机熄屏，CPU 和 Wi-Fi 也保持工作。 */
+    private void holdAwake(boolean hold) {
+        try {
+            if (recordWakeLock == null) {
+                if (!hold) return;
+                android.os.PowerManager power = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+                recordWakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "multideck:record");
+                recordWakeLock.setReferenceCounted(false);
+                android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
+                        getApplicationContext().getSystemService(WIFI_SERVICE);
+                recordWifiLock = wifi.createWifiLock(
+                        android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "multideck:record");
+                recordWifiLock.setReferenceCounted(false);
+            }
+            if (hold) {
+                recordWakeLock.acquire();
+                recordWifiLock.acquire();
+            } else {
+                recordWakeLock.release();
+                recordWifiLock.release();
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wake lock failed: " + e);
         }
     }
 
@@ -2702,6 +2869,7 @@ public class MultiActivity extends Activity {
         if (!f.isApp && f.serial != null) {
             prefs.edit().putInt(rotationKey(f), f.rotation).apply();
         }
+        if (f.recorder != null) f.recorder.setRotation(f.rotation);
         layoutStage();
         refreshTopBar();
         toast("画面旋转 " + f.rotation + "°");
@@ -2762,6 +2930,8 @@ public class MultiActivity extends Activity {
     private void refreshTopBar() {
         // 焦点/连接状态变化都会走到这里，模式键跟随当前主设备
         updateModeButton();
+        updateAudioRouting();
+        updateRecordUi();
         if (topTitle == null || topSub == null || orientBtn == null) return;
         Slot f = slots[focusIndex];
         orientBtn.setBadge(f.active && f.rotation != 0 ? String.valueOf(f.rotation) : "");
@@ -4841,6 +5011,7 @@ public class MultiActivity extends Activity {
     }
 
     private void removePhoneNow(Slot slot) {
+        stopRecording(slot);
         // 移除一台手机时，它名下的应用窗口一起关闭
         if (!slot.isApp) {
             for (Slot other : slots) {
@@ -6609,8 +6780,8 @@ public class MultiActivity extends Activity {
             }
             final boolean wantCamera = monitorMode && !slot.isApp;
             if (wantCamera) {
-                options.useCamera(prefs.getBoolean("monitor_front", false) ? "front" : "back",
-                        prefs.getBoolean("monitor_mic", false));
+                options.useCamera(prefs.getBoolean("monitor_front_" + slot.addr, false) ? "front" : "back",
+                        prefs.getBoolean("monitor_mic_" + slot.addr, false));
             }
 
             SendCommands send = new SendCommands();
@@ -6652,7 +6823,7 @@ public class MultiActivity extends Activity {
             return;
         }
         Surface surface = slot.surface;
-        if (surface == null || !surface.isValid()) {
+        if ((surface == null || !surface.isValid()) && slot.recorder == null) {
             if (slot.retries++ < 20) {
                 // Surface 还没创建好，稍等再试
                 stage.postDelayed(() -> beginSession(slot, generation), 300);
@@ -6692,10 +6863,16 @@ public class MultiActivity extends Activity {
                 slot.isApp ? APP_WINDOW_BASE_PORT + slot.index : 7007));
         slot.session = session;
         slot.state = 1;
+        updateAudioRouting();
+        if (slot.recorder != null) {
+            if (slot.camera) session.setRecorder(slot.recorder); // 重连后接着录
+            else stopRecording(slot);
+        }
         String target = videoTarget(slot);
         Log.i(TAG, "[slot" + slot.index + "] video socket -> " + target);
         session.start(surface, target, slot.surfaceH, slot.surfaceW, 50,
                 slot.sessionAudio, deviceCodec(slot.addr));
+        if (stopped) session.pause();
     }
 
     /**

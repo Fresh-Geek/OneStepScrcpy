@@ -68,6 +68,15 @@ public class Session {
     private volatile Socket audioSocket;
     /** 画面离开界面时声音也静音（与旧版一致）。 */
     private volatile boolean audioMuted = false;
+    /** 只有主窗口那台出声；录像不受影响。 */
+    private volatile boolean playback = true;
+    private volatile boolean paused = false;
+    // 录像：以下字段在 recordLock 内读写
+    private final Object recordLock = new Object();
+    private Recorder recorder;
+    private boolean expectAudio;
+    private byte[] videoConfig;
+    private byte[] audioConfig;
     private volatile Socket controlSocket;
     private volatile OutputStream controlOut;
     // 所有控制消息都经由这个单线程写出，保证顺序，也避免在主线程写 socket
@@ -122,6 +131,23 @@ public class Session {
         updateAvailable.set(true);
     }
 
+    public void setPlaybackEnabled(boolean enabled) {
+        playback = enabled;
+    }
+
+    /** 开始（或传 null 结束）录像。 */
+    public void setRecorder(Recorder next) {
+        synchronized (recordLock) {
+            if (recorder == next) return;
+            if (recorder != null) recorder.endSegment();
+            recorder = next;
+            if (next == null) return;
+            next.begin("video/hevc".equals(videoMimeType), expectAudio,
+                    remote_dev_resolution[0], remote_dev_resolution[1], videoConfig, audioConfig);
+        }
+        requestNewKeyFrame(); // 录像要从关键帧开始
+    }
+
     public void start(Surface surface, String serverAdr, int screenHeight, int screenWidth, int delay, boolean enableAudio) {
         start(surface, serverAdr, screenHeight, screenWidth, delay, enableAudio, Options.CODEC_H264);
     }
@@ -133,11 +159,18 @@ public class Session {
         this.surface = surface;
         this.videoMimeType = Options.CODEC_H265.equalsIgnoreCase(videoCodec) ? "video/hevc" : "video/avc";
         final String token = SendCommands.relayToken(App.mContext);
+        synchronized (recordLock) {
+            expectAudio = enableAudio;
+            if (recorder != null) {
+                recorder.begin("video/hevc".equals(videoMimeType), enableAudio, 0, 0, null, null);
+            }
+        }
         new Thread(() -> run(host, port, token, enableAudio), "session-" + id).start();
     }
 
     public void pause() {
         audioMuted = true;
+        paused = true;
         if (videoDecoder != null) {
             videoDecoder.stop();
         }
@@ -145,6 +178,7 @@ public class Session {
 
     public void resume() {
         audioMuted = false;
+        paused = false;
         if (videoDecoder != null) {
             videoDecoder.start();
         }
@@ -153,6 +187,7 @@ public class Session {
     }
 
     public void stop() {
+        setRecorder(null);
         running.set(false);
         commandWriter.shutdown();
         closeSockets(); // 让阻塞中的读取立即返回
@@ -416,6 +451,7 @@ public class Session {
             controlOut = null;
             // 意外断开时界面不会调用 stop()，这里必须释放解码器，否则重连后画面卡住
             videoDecoder.stop();
+            setRecorder(null);
             if (running.get() && callbacks != null) {
                 callbacks.errorDisconnect();
             }
@@ -444,14 +480,24 @@ public class Session {
                 }
                 byte[] packet = new byte[size];
                 in.readFully(packet);
+                boolean config = (head & FLAG_CONFIG) != 0;
+                long pts = head & (FLAG_KEY_FRAME - 1);
+                synchronized (recordLock) {
+                    if (config) {
+                        audioConfig = packet;
+                        if (recorder != null) recorder.onAudioConfig(packet);
+                    } else if (recorder != null) {
+                        recorder.onAudio(packet, pts);
+                    }
+                }
                 if (broken) {
                     continue;
                 }
                 try {
                     if ((head & FLAG_CONFIG) != 0) {
                         decoder.configure(packet);
-                    } else if (!audioMuted) {
-                        decoder.decode(packet, head & (FLAG_KEY_FRAME - 1));
+                    } else if (!audioMuted && playback) {
+                        decoder.decode(packet, pts);
                     }
                 } catch (IOException | RuntimeException e) {
                     Log.e("Scrcpy", "[" + id + "] audio playback failed: " + e);
@@ -531,6 +577,14 @@ public class Session {
             byte[] packet = new byte[size];
             in.readFully(packet);
             boolean config = (head & FLAG_CONFIG) != 0;
+            synchronized (recordLock) {
+                if (config) {
+                    videoConfig = packet;
+                    if (recorder != null) recorder.onVideoConfig(packet);
+                } else if (recorder != null) {
+                    recorder.onVideo(packet, head & (FLAG_KEY_FRAME - 1), (head & FLAG_KEY_FRAME) != 0);
+                }
+            }
             if (config) {
                 settings = VideoPacket.getStreamSettings(packet, "video/hevc".equals(videoMimeType));
                 pendingConfigure = true;
@@ -542,7 +596,8 @@ public class Session {
                 pendingConfigure = false;
                 waitKeyFrame = true;
             }
-            if (config || pendingConfigure) {
+            // 后台不解码，也不能反复要求关键帧（会让被控端不停重启编码器）
+            if (config || pendingConfigure || paused) {
                 continue;
             }
             boolean keyFrame = (head & FLAG_KEY_FRAME) != 0;
@@ -566,6 +621,9 @@ public class Session {
         remote_dev_resolution[0] = width;
         remote_dev_resolution[1] = height;
         socket_status = true;
+        synchronized (recordLock) {
+            if (recorder != null) recorder.onVideoSize(width, height);
+        }
         if (oldW == 0 && !startApp.isEmpty()) {
             send(ControlMessages.startApp(startApp));
         }
