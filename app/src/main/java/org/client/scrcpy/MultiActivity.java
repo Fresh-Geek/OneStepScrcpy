@@ -60,7 +60,9 @@ import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
+import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -2312,6 +2314,11 @@ public class MultiActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (remoteFilePanel != null) {
+            if (STORAGE_ROOT.equals(browseDir)) hideRemoteFilePanel();
+            else browseUp();
+            return;
+        }
         if (maximized) {
             setMaximized(false);
             return;
@@ -5002,6 +5009,11 @@ public class MultiActivity extends Activity {
     private int thumbGeneration = 0;
 
     private void hideRemoteFilePanel() {
+        browseRequest++;
+        removeFilePanelView();
+    }
+
+    private void removeFilePanelView() {
         thumbGeneration++;
         thumbQueue.clear();
         if (remoteFilePanel != null && remoteFilePanel.getParent() instanceof ViewGroup) {
@@ -5103,7 +5115,7 @@ public class MultiActivity extends Activity {
         thumb.setImageBitmap(typeIconBitmap(file[1])); // 加载中占位
         if (thumbFailed.contains(key) || f.session == null) return;
         thumbQueue.add(() -> {
-            if (generation != thumbGeneration) {
+            if (generation != thumbGeneration || !key.equals(thumb.getTag())) {
                 onThumbRequestDone();
                 return;
             }
@@ -5176,129 +5188,243 @@ public class MultiActivity extends Activity {
         });
     }
 
-    /**
-     * 远程文件列表改为舞台下半部面板（而非全屏弹窗），
-     * 这样长按文件拖拽时上半部的设备窗口仍然可见可落。
-     * 单击仍是原来的取文件/转发，长按开始拖到任意设备窗口。
-     */
-    private void showRemoteFilePanel(final Slot f, final List<String[]> files,
-                                     final boolean forward) {
-        hideRemoteFilePanel();
-        LinearLayout panel = new LinearLayout(this);
+    // 文件浏览：主窗口手机的主存储，面板占舞台下方，长按文件仍可拖到其他窗口。
+    private static final String STORAGE_ROOT = "/sdcard";
+    private static final String PREF_FILE_GRID = "file_browser_grid";
+    private static final String LIST_END = "__END__";
+
+    private Slot browseSlot;
+    private String browseDir = STORAGE_ROOT;
+    /** 每次请求目录加一，过期的结果直接丢弃。 */
+    private int browseRequest = 0;
+
+    /** 读取一个目录后显示。条目格式 {目录, 名称, 大小, 修改时间, 是否文件夹("1"/"0")}。 */
+    private void openRemoteDir(final Slot f, final String dir) {
+        final int request = ++browseRequest;
+        toast("正在读取…");
+        new Thread(() -> {
+            AdbHelper.ensureAlive(App.mContext, f.serial);
+            String quoted = "'" + (dir + "/").replace("'", "'\\''") + "'";
+            String out = AdbHelper.adbCmd(App.mContext, "-s", f.serial, "shell",
+                    "find " + quoted + " -mindepth 1 -maxdepth 1 ! -name '.*'"
+                            + " -exec stat -c '%F|%s|%Y|%n' {} + 2>/dev/null; echo " + LIST_END);
+            final boolean ok = out != null && out.contains(LIST_END);
+            final List<String[]> entries = new ArrayList<>();
+            if (ok) {
+                for (String line : out.split("\\r?\\n")) {
+                    String[] parts = line.split("\\|", 4);
+                    if (parts.length < 4) continue;
+                    String name = parts[3].substring(parts[3].lastIndexOf('/') + 1);
+                    if (name.isEmpty()) continue;
+                    entries.add(new String[]{dir, name, parts[1], parts[2],
+                            "directory".equals(parts[0]) ? "1" : "0"});
+                }
+                // 文件夹在前，按名称排序
+                Collections.sort(entries, (a, b) -> a[4].equals(b[4])
+                        ? a[1].compareToIgnoreCase(b[1]) : b[4].compareTo(a[4]));
+            }
+            runOnUiThread(() -> {
+                if (request != browseRequest) return;
+                if (!ok) {
+                    toast("读取失败，请确认" + slotTitle(f) + "已连接");
+                    return;
+                }
+                browseSlot = f;
+                browseDir = dir;
+                showRemoteFilePanel(f, dir, entries);
+            });
+        }, "file-list").start();
+    }
+
+    private void browseUp() {
+        if (browseSlot == null || STORAGE_ROOT.equals(browseDir)) return;
+        openRemoteDir(browseSlot, browseDir.substring(0, browseDir.lastIndexOf('/')));
+    }
+
+    private TextView panelButton(String label, View.OnClickListener listener) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setTextColor(COLOR_FOCUS);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setPadding(dp(8), dp(6), dp(8), dp(6));
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private void showRemoteFilePanel(final Slot f, final String dir,
+                                     final List<String[]> entries) {
+        removeFilePanelView();
+        final boolean grid = prefs.getBoolean(PREF_FILE_GRID, true);
+        final LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(outlinedBg(0xFFFFFFFF, 0xFFE4E4E7));
         panel.setElevation(dp(8));
-        panel.setPadding(dp(12), dp(10), dp(12), dp(10));
+        panel.setPadding(dp(12), dp(8), dp(12), dp(8));
+        panel.setClickable(true); // 不让点击穿透到下面的手机画面
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText((forward ? "转发文件 · " : "取文件 · ") + slotTitle(f)
-                + "（长按文件可拖到其他设备窗口）");
+        title.setText(slotTitle(f) + " · 主存储" + dir.substring(STORAGE_ROOT.length()));
         title.setTextColor(COLOR_INK);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        head.addView(title, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView close = new TextView(this);
-        close.setText("关闭");
-        close.setTextColor(COLOR_FOCUS);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        close.setPadding(dp(10), dp(6), dp(4), dp(6));
-        close.setOnClickListener(v -> hideRemoteFilePanel());
-        head.addView(close);
-        panel.addView(head);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.START);
+        panel.addView(title);
 
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        final int generation = thumbGeneration;
-        for (final String[] file : files) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), dp(6), dp(12), dp(6));
-            StateListDrawable rowBg = new StateListDrawable();
-            rowBg.addState(new int[]{android.R.attr.state_pressed},
-                    outlinedBg(0xFFF4F4F5, COLOR_LINE));
-            rowBg.addState(new int[]{}, outlinedBg(0xFFFFFFFF, 0xFFE4E4E7));
-            row.setBackground(rowBg);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        if (!STORAGE_ROOT.equals(dir)) bar.addView(panelButton("← 上一级", v -> browseUp()));
+        bar.addView(panelButton(grid ? "详细列表" : "图标视图", v -> {
+            prefs.edit().putBoolean(PREF_FILE_GRID, !grid).apply();
+            showRemoteFilePanel(f, dir, entries);
+        }));
+        bar.addView(panelButton("刷新", v -> openRemoteDir(f, dir)));
+        bar.addView(panelButton("发送本机文件", v -> {
+            hideRemoteFilePanel();
+            pickLocalFile(f);
+        }));
+        bar.addView(panelButton("关闭", v -> hideRemoteFilePanel()));
+        HorizontalScrollView barScroll = new HorizontalScrollView(this);
+        barScroll.addView(bar);
+        panel.addView(barScroll);
 
-            ImageView thumb = new ImageView(this);
-            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.setBackground(outlinedBg(0xFFF4F4F5, COLOR_LINE));
-            thumb.setClipToOutline(true);
-            thumb.setOutlineProvider(new ViewOutlineProvider() {
-                @Override public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(8));
+        if (entries.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("这个文件夹里没有可显示的内容");
+            empty.setTextColor(COLOR_MUTED);
+            empty.setGravity(Gravity.CENTER);
+            panel.addView(empty, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        } else {
+            GridView view = new GridView(this);
+            view.setNumColumns(grid ? GridView.AUTO_FIT : 1);
+            if (grid) view.setColumnWidth(dp(84));
+            view.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+            view.setVerticalSpacing(dp(4));
+            final int generation = thumbGeneration;
+            view.setAdapter(new BaseAdapter() {
+                @Override public int getCount() { return entries.size(); }
+                @Override public Object getItem(int i) { return entries.get(i); }
+                @Override public long getItemId(int i) { return i; }
+                @Override public View getView(int i, View old, ViewGroup parent) {
+                    return fileCell(f, entries.get(i), grid, old, generation);
                 }
             });
-            LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(dp(48), dp(48));
-            thumbLp.rightMargin = dp(10);
-            row.addView(thumb, thumbLp);
-            loadFileThumbnail(f, file, thumb, generation);
-
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            TextView name = new TextView(this);
-            name.setText(file[1]);
-            name.setTextColor(COLOR_INK);
-            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-            name.setSingleLine(true);
-            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            texts.addView(name);
-            TextView sub = new TextView(this);
-            StringBuilder subText = new StringBuilder(
-                    file[0].contains("DCIM") ? "相册" : "Download");
-            if (file.length > 2 && !file[2].isEmpty()) {
-                subText.append("  ·  ").append(formatFileSize(file[2]));
-            }
-            if (file.length > 3 && !file[3].isEmpty()) {
-                subText.append("  ·  ").append(formatFileDate(file[3]));
-            }
-            sub.setText(subText.toString());
-            sub.setTextColor(COLOR_MUTED);
-            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            texts.addView(sub);
-            row.addView(texts, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-            row.setOnClickListener(v -> {
-                hideRemoteFilePanel();
-                pullRemoteFile(f, file, forward);
+            view.setOnItemClickListener((parent, v, i, id) -> {
+                String[] file = entries.get(i);
+                if ("1".equals(file[4])) {
+                    openRemoteDir(f, file[0] + "/" + file[1]);
+                    return;
+                }
+                showMenuDialog(file[1], new String[]{"保存到本机", "发送到其他设备"},
+                        which -> pullRemoteFile(f, file, which == 1));
             });
-            row.setOnLongClickListener(v -> {
-                RemoteFileDrag drag = new RemoteFileDrag(f, file[0], file[1]);
-                ClipData clip = ClipData.newPlainText(file[1], file[1]);
+            view.setOnItemLongClickListener((parent, v, i, id) -> {
+                String[] file = entries.get(i);
+                if ("1".equals(file[4])) {
+                    toast("暂时不支持拖动整个文件夹");
+                    return true;
+                }
                 Bitmap cached = thumbCache.get(thumbKey(f, file));
-                boolean started = v.startDragAndDrop(clip,
-                        new FileDragShadow(file[1], cached), drag, 0);
-                if (started) {
-                    // 面板只占下半部，上半部窗口可见可落；不隐藏面板，
-                    // 避免源 View 被摘除导致系统取消拖拽。取消拖拽面板还在，可继续选。
+                if (v.startDragAndDrop(ClipData.newPlainText(file[1], file[1]),
+                        new FileDragShadow(file[1], cached),
+                        new RemoteFileDrag(f, file[0], file[1]), 0)) {
+                    // 面板往下让开，露出其他窗口；不能移除，否则拖拽会被系统取消
+                    panel.animate().translationY(panel.getHeight() * 0.7f).setDuration(150);
                     toast("拖到目标设备窗口松手");
                 }
-                return started;
+                return true;
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(6);
-            list.addView(row, lp);
+            panel.addView(view, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        panel.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        panel.setOnDragListener((v, event) -> {
+            if (event.getAction() == DragEvent.ACTION_DRAG_ENDED) {
+                v.animate().translationY(0).setDuration(150);
+            }
+            return event.getLocalState() instanceof RemoteFileDrag;
+        });
 
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                (int) (stage.getHeight() * 0.45f));
+                (int) (stage.getHeight() * 0.75f));
         plp.gravity = Gravity.BOTTOM;
         plp.leftMargin = dp(6); plp.rightMargin = dp(6); plp.bottomMargin = dp(6);
         stage.addView(panel, plp);
         remoteFilePanel = panel;
+    }
+
+    /** 一个文件格子：图标视图上图下名，详细列表左图右侧名称和大小、时间。 */
+    private View fileCell(Slot f, String[] file, boolean grid, View old, int generation) {
+        LinearLayout cell = (LinearLayout) old;
+        if (cell == null) {
+            cell = new LinearLayout(this);
+            cell.setOrientation(grid ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            cell.setGravity(grid ? Gravity.CENTER_HORIZONTAL : Gravity.CENTER_VERTICAL);
+            cell.setPadding(dp(4), dp(6), dp(4), dp(6));
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            int size = dp(grid ? 56 : 44);
+            cell.addView(image, new LinearLayout.LayoutParams(size, size));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView name = new TextView(this);
+            name.setTextColor(COLOR_INK);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, grid ? 12 : 15);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            if (grid) {
+                name.setGravity(Gravity.CENTER_HORIZONTAL);
+                name.setLines(2);
+            } else {
+                name.setSingleLine(true);
+                texts.setPadding(dp(10), 0, 0, 0);
+            }
+            texts.addView(name, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            TextView sub = new TextView(this);
+            sub.setTextColor(COLOR_MUTED);
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            sub.setVisibility(grid ? View.GONE : View.VISIBLE);
+            texts.addView(sub);
+            cell.addView(texts, grid
+                    ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT)
+                    : new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        ImageView image = (ImageView) cell.getChildAt(0);
+        LinearLayout texts = (LinearLayout) cell.getChildAt(1);
+        boolean folder = "1".equals(file[4]);
+        ((TextView) texts.getChildAt(0)).setText(file[1]);
+        ((TextView) texts.getChildAt(1)).setText(folder
+                ? "文件夹  ·  " + formatFileDate(file[3])
+                : formatFileSize(file[2]) + "  ·  " + formatFileDate(file[3]));
+        if (folder) {
+            image.setTag(null);
+            image.setImageBitmap(folderIconBitmap());
+        } else {
+            loadFileThumbnail(f, file, image, generation);
+        }
+        return cell;
+    }
+
+    private Bitmap folderIcon;
+
+    private Bitmap folderIconBitmap() {
+        if (folderIcon == null) {
+            int size = dp(48);
+            folderIcon = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(folderIcon);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(0xFFF59E0B);
+            canvas.drawRoundRect(new RectF(size * 0.08f, size * 0.16f, size * 0.5f, size * 0.4f),
+                    dp(4), dp(4), paint);
+            paint.setColor(0xFFFBBF24);
+            canvas.drawRoundRect(new RectF(size * 0.08f, size * 0.26f, size * 0.92f, size * 0.84f),
+                    dp(5), dp(5), paint);
+        }
+        return folderIcon;
     }
 
     // ------------------------------------------------------------- 跨设备剪贴板
@@ -5511,15 +5637,7 @@ public class MultiActivity extends Activity {
             toast("主窗口还没有连接手机");
             return;
         }
-        String name = slotTitle(f);
-        showMenuDialog("文件 · " + name, new String[]{
-                "发送本机文件到" + name,
-                "从" + name + "取文件到本机",
-                "把" + name + "的文件转发到其他设备"}, which -> {
-            if (which == 0) pickLocalFile(f);
-            else if (which == 1) listRemoteFiles(f, false);
-            else listRemoteFiles(f, true);
-        });
+        openRemoteDir(f, STORAGE_ROOT);
     }
 
     private void pickLocalFile(Slot target) {
@@ -5626,64 +5744,6 @@ public class MultiActivity extends Activity {
             Log.w(TAG, "push failed: " + out);
         }
         return ok;
-    }
-
-    /** 列出被控手机 Download 与 DCIM/Camera 最近文件，选一个拉回本机（或转发）。 */
-    private void listRemoteFiles(final Slot f, final boolean forward) {
-        toast("正在读取" + slotTitle(f) + "的文件列表…");
-        new Thread(() -> {
-            List<String[]> files = new ArrayList<>(); // {目录, 文件名, 大小, 修改时间}
-            AdbHelper.ensureAlive(App.mContext, f.serial);
-            for (String dir : new String[]{"/sdcard/Download", "/sdcard/DCIM/Camera"}) {
-                // 一次 stat 拿大小+修改时间（缩略图缓存 key 和列表副标题都要用），
-                // 按修改时间倒序取最近 25 个；stat 不可用时退回 ls -t 只有文件名。
-                List<String[]> inDir = new ArrayList<>();
-                String statOut = AdbHelper.adbCmd(App.mContext, "-s", f.serial,
-                        "shell", "stat", "-c", "'%F|%s|%Y|%n'", dir + "/*");
-                if (statOut != null) {
-                    for (String line : statOut.split("\\r?\\n")) {
-                        String[] parts = line.trim().split("\\|", 4);
-                        if (parts.length < 4 || !"regular file".equals(parts[0])) continue;
-                        String path = parts[3];
-                        String name = path.substring(path.lastIndexOf('/') + 1);
-                        if (!name.isEmpty()) {
-                            inDir.add(new String[]{dir, name, parts[1], parts[2]});
-                        }
-                    }
-                }
-                if (inDir.isEmpty()) {
-                    String out = AdbHelper.adbCmd(App.mContext, "-s", f.serial,
-                            "shell", "ls", "-t", dir);
-                    if (out != null) {
-                        for (String line : out.split("\\r?\\n")) {
-                            String name = line.trim();
-                            if (name.isEmpty() || name.contains("No such")
-                                    || name.contains("Permission")) {
-                                continue;
-                            }
-                            inDir.add(new String[]{dir, name, "", ""});
-                        }
-                    }
-                } else {
-                    Collections.sort(inDir, (a, b) -> {
-                        long ma = 0, mb = 0;
-                        try { ma = Long.parseLong(a[3]); } catch (Exception ignored) { }
-                        try { mb = Long.parseLong(b[3]); } catch (Exception ignored) { }
-                        return Long.compare(mb, ma);
-                    });
-                }
-                for (int i = 0; i < inDir.size() && i < 25; i++) {
-                    files.add(inDir.get(i));
-                }
-            }
-            runOnUiThread(() -> {
-                if (files.isEmpty()) {
-                    toast(slotTitle(f) + "的 Download 和相册里没有可取的文件");
-                    return;
-                }
-                showRemoteFilePanel(f, files, forward);
-            });
-        }, "file-list").start();
     }
 
     private void pullRemoteFile(final Slot f, final String[] file, final boolean forward) {
