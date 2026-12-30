@@ -6008,7 +6008,7 @@ public class MultiActivity extends Activity {
         addFloatingKey(IconButton.VOL_UP, v -> sendKeyToFocus(24));
         addFloatingKey(IconButton.VOL_DOWN, v -> sendKeyToFocus(25));
         addFloatingKey(IconButton.ROTATE, v -> rotateMainContent());
-        fsDock.addView(fsKeys, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        fsDock.addView(fsKeys);
         TextView fold = label("›", 22, COLOR_INK, false);
         fold.setGravity(Gravity.CENTER);
         fold.setBackground(roundedBg(COLOR_BUTTON));
@@ -6017,7 +6017,6 @@ public class MultiActivity extends Activity {
             boolean hide = fsKeys.getVisibility() == View.VISIBLE;
             fsKeys.setVisibility(hide ? View.GONE : View.VISIBLE);
             fold.setText(hide ? "‹" : "›");
-            sizeFloatingDock();
         });
         fsDock.addView(fold, new LinearLayout.LayoutParams(dp(32), dp(32)));
 
@@ -6059,20 +6058,23 @@ public class MultiActivity extends Activity {
         IconButton key = iconButton(type, listener);
         key.setContentDescription(defaultLabel(type));
         key.setLabel("");
-        // 按键平分整条栏的宽度，间隔随屏幕变宽
-        fsKeys.addView(key, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        fsKeys.addView(key, new LinearLayout.LayoutParams(dp(44), dp(44)));
     }
 
-    /** 展开时按键栏几乎占满屏宽（横屏时限宽），收起后只剩展开按钮。 */
-    private void sizeFloatingDock() {
-        boolean expanded = fsKeys.getVisibility() == View.VISIBLE;
-        int screen = getResources().getDisplayMetrics().widthPixels;
-        int width = expanded ? Math.min(screen - dp(16), dp(600))
-                : FrameLayout.LayoutParams.WRAP_CONTENT;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) fsDock.getLayoutParams();
-        if (lp.width != width) {
-            lp.width = width;
-            fsDock.setLayoutParams(lp);
+    /** 按键大小不变，只拉开间距：每侧最多 8dp，窄屏上按可用宽度缩小。 */
+    private void spaceFloatingKeys() {
+        int count = fsKeys.getChildCount();
+        if (count == 0) return;
+        // 左右外边距和内边距共 32dp，收起按钮 32dp
+        int spare = getResources().getDisplayMetrics().widthPixels - dp(32) - dp(32) - count * dp(44);
+        int gap = Math.max(0, Math.min(dp(8), spare / (count * 2)));
+        for (int i = 0; i < count; i++) {
+            View key = fsKeys.getChildAt(i);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) key.getLayoutParams();
+            if (lp.leftMargin != gap) {
+                lp.setMargins(gap, 0, gap, 0);
+                key.setLayoutParams(lp);
+            }
         }
     }
 
@@ -6118,8 +6120,8 @@ public class MultiActivity extends Activity {
         setMargins(fsExit, 0, top, dp(12), 0);
         setMargins(fsSwitch, 0, top + dp(4), dp(60), 0);
         setMargins(fsDock, 0, 0, 0, bottom);
-        sizeFloatingDock();
-        setMargins(fsModes, 0, 0, 0, bottom + dp(68));
+        spaceFloatingKeys();
+        setMargins(fsModes, 0, 0, 0, bottom + dp(60));
 
         int[] r = remoteSize(focus);
         boolean wide = landscapeLocked || ((focus.rotation % 180 == 0) ? r[0] > r[1] : r[1] > r[0]);
