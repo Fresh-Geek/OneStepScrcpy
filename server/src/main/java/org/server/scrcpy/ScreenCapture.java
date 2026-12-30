@@ -59,7 +59,7 @@ public class ScreenCapture {
         for (int flags : attempts) {
             try {
                 vd = ServiceManager.getDisplayManager().createNewVirtualDisplay(
-                        "OneStep-app", size.getWidth(), size.getHeight(), dpi, surface, flags);
+                        "MultiDeck-app", size.getWidth(), size.getHeight(), dpi, surface, flags);
                 if (vd != null) {
                     Ln.i("Virtual display created flags=0x" + Integer.toHexString(flags));
                     break;

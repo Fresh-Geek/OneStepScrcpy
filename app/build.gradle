@@ -63,7 +63,7 @@ android {
 
     productFlavors {
         scrcpy {
-            applicationId = "org.client.scrcpy.multi.v5"
+            applicationId = "org.client.multideck"
         }
     }
 
@@ -85,7 +85,7 @@ androidComponents {
         variant.outputs.each { output ->
             def versionName = output.versionName.get()
             def versionCode = output.versionCode.get()
-            output.outputFileName.set("scrcpy-${versionName}-r${versionCode}-${variant.buildType}.apk")
+            output.outputFileName.set("MultiDeck-${versionName}-r${versionCode}-${variant.buildType}.apk")
         }
     }
 }

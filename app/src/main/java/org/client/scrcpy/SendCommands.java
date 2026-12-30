@@ -129,8 +129,8 @@ public class SendCommands {
                 "pkill -f 'org.server.scrcpy[.]Relay " + relayPort + " '");
 
         // 每个端口用自己的 jar：同一台手机连开两个窗口时，不能覆盖还在加载中的文件
-        String serverJar = "/data/local/tmp/onestep52-server-" + relayPort + ".jar";
-        String relayJar = "/data/local/tmp/onestep52-relay-" + relayPort + ".jar";
+        String serverJar = "/data/local/tmp/multideck-server-" + relayPort + ".jar";
+        String relayJar = "/data/local/tmp/multideck-relay-" + relayPort + ".jar";
 
         String push = AdbHelper.adbCmd(App.mContext, "-s", serial, "push",
                 officialServer(context).getAbsolutePath(), serverJar);
@@ -148,12 +148,12 @@ public class SendCommands {
         String server = "CLASSPATH=" + serverJar
                 + " nohup app_process / com.genymobile.scrcpy.Server " + SERVER_VERSION
                 + " " + TextUtils.join(" ", serverArgs(scid, options))
-                + " >/data/local/tmp/onestep52-server-" + relayPort + ".log 2>&1 </dev/null &";
+                + " >/data/local/tmp/multideck-server-" + relayPort + ".log 2>&1 </dev/null &";
         String relay = "CLASSPATH=" + relayJar
                 + " nohup app_process / org.server.scrcpy.Relay " + relayPort
                 + " scrcpy_" + scid + " " + relayToken(context)
                 + " " + (options.isEnableAudioForward() ? 3 : 2)
-                + " >/data/local/tmp/onestep52-relay-" + relayPort + ".log 2>&1 </dev/null &";
+                + " >/data/local/tmp/multideck-relay-" + relayPort + ".log 2>&1 </dev/null &";
         AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", server + " " + relay);
         return CmdStatus.SUCCESS;
     }
@@ -165,9 +165,9 @@ public class SendCommands {
         String serial = UsbTransport.SERIAL;
         checkCameraSupport(serial, options);
         int relayPort = relayPort(options.getDevicePort());
-        String serverJar = "/data/local/tmp/onestep52-server-" + relayPort + ".jar";
+        String serverJar = "/data/local/tmp/multideck-server-" + relayPort + ".jar";
         // 缩略图小程序在这个 jar 里，路径与网络连接时相同
-        String helperJar = "/data/local/tmp/onestep52-relay-" + relayPort + ".jar";
+        String helperJar = "/data/local/tmp/multideck-relay-" + relayPort + ".jar";
         String push = AdbHelper.adbCmd(context, "-s", serial, "push",
                 officialServer(context).getAbsolutePath(), serverJar);
         String pushHelper = AdbHelper.adbCmd(context, "-s", serial, "push",

@@ -62,7 +62,7 @@ public final class ClipboardManager {
     }
 
     private void setTextOnce(String text) throws Exception {
-        invoke("setPrimaryClip", ClipData.newPlainText("OneStep", text));
+        invoke("setPrimaryClip", ClipData.newPlainText("MultiDeck", text));
         // 回读校验：写入被系统静默丢弃时在这里发现，而不是提示假成功
         String back;
         try {

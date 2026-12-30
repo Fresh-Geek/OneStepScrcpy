@@ -101,7 +101,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 多手机控制，OneStep 风格界面。
+ * 多手机控制，MultiDeck 风格界面。
  *
  * 屏幕从上到下：
  *  1. 主窗口手机的信息卡片（名称、状态、电量、系统版本、分辨率）；
@@ -1885,7 +1885,7 @@ public class MultiActivity extends Activity {
             runOnUiThread(() -> {
                 ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("OneStep log", text));
+                    cm.setPrimaryClip(ClipData.newPlainText("MultiDeck log", text));
                     toast("运行日志已复制（" + count + " 行），可以直接粘贴发送");
                 } else {
                     toast("无法访问剪贴板");
@@ -2035,7 +2035,7 @@ public class MultiActivity extends Activity {
     }
 
     /**
-     * OneStep 布局：1 个主窗口 + 一列 3 个小窗口（左边或右边），紧密排列、不留空隙。
+     * MultiDeck 布局：1 个主窗口 + 一列 3 个小窗口（左边或右边），紧密排列、不留空隙。
      *
      * 思路：先由主窗口、小窗口的宽高比和屏幕宽度，算出"整块舞台"能有多高（Hc），
      * 小窗口列 3 个格子各占 Hc/3，所以列的总高度正好等于主窗口高度；
@@ -3276,7 +3276,7 @@ public class MultiActivity extends Activity {
     // ---- 截图
 
     /**
-     * 截取主窗口手机的屏幕，保存到本机相册（图片 / OneStep）。
+     * 截取主窗口手机的屏幕，保存到本机相册（图片 / MultiDeck）。
      * 优先让手机用 screencap 截原始分辨率的图再拉回来；失败时退回到截取当前窗口里的画面。
      */
     private void screenshotFocus() {
@@ -3331,7 +3331,7 @@ public class MultiActivity extends Activity {
     }
 
     private Bitmap captureRemoteScreenshot(String serial) throws IOException {
-        String remote = "/data/local/tmp/onestep_shot.png";
+        String remote = "/data/local/tmp/multideck_shot.png";
         AdbHelper.adbCmd(App.mContext, "-s", serial, "shell", "screencap", "-p", remote);
         File local = new File(getCacheDir(), "shot_" + System.currentTimeMillis() + ".png");
         try {
@@ -3346,7 +3346,7 @@ public class MultiActivity extends Activity {
 
     private Uri saveToGallery(Bitmap bmp, String title) {
         String safe = title.replaceAll("[^\\p{L}\\p{N}._-]", "_");
-        String name = "OneStep_" + safe + "_"
+        String name = "MultiDeck_" + safe + "_"
                 + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".png";
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -3354,7 +3354,7 @@ public class MultiActivity extends Activity {
                 values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
                 values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
                 values.put(MediaStore.Images.Media.RELATIVE_PATH,
-                        Environment.DIRECTORY_PICTURES + "/OneStep");
+                        Environment.DIRECTORY_PICTURES + "/MultiDeck");
                 values.put(MediaStore.Images.Media.IS_PENDING, 1);
                 Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
                 if (uri == null) return null;
@@ -5672,7 +5672,7 @@ public class MultiActivity extends Activity {
                     toast(clipboardFailText("读取" + slotTitle(f) + "剪贴板", f, r));
                 } else {
                     ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(ClipData.newPlainText("OneStep", result));
+                    cm.setPrimaryClip(ClipData.newPlainText("MultiDeck", result));
                     toast("已复制到本机剪贴板（" + result.length() + " 字）"
                             + (fallback ? "（经 ADB 兜底）" : "") + "，在本机长按粘贴即可");
                 }
@@ -5819,7 +5819,7 @@ public class MultiActivity extends Activity {
             name = new File(uri.getPath()).getName();
         }
         if (TextUtils.isEmpty(name)) {
-            name = "OneStep_" + System.currentTimeMillis();
+            name = "MultiDeck_" + System.currentTimeMillis();
         }
         // 去掉路径分隔符，保留中文和空格
         return name.replace('/', '_').replace('\\', '_');
@@ -5890,7 +5890,7 @@ public class MultiActivity extends Activity {
             boolean saved = saveToDownloads(temp, name);
             temp.delete();
             runOnUiThread(() -> toast(saved
-                    ? "已保存到本机 Download/OneStep 文件夹"
+                    ? "已保存到本机 Download/MultiDeck 文件夹"
                     : "保存到本机失败"));
         }, "file-pull").start();
     }
@@ -5922,14 +5922,14 @@ public class MultiActivity extends Activity {
         });
     }
 
-    /** 保存到本机 Download/OneStep（Android 10+ 走 MediaStore，无需存储权限）。 */
+    /** 保存到本机 Download/MultiDeck（Android 10+ 走 MediaStore，无需存储权限）。 */
     private boolean saveToDownloads(File local, String name) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Downloads.DISPLAY_NAME, name);
                 values.put(MediaStore.Downloads.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS + "/OneStep");
+                        Environment.DIRECTORY_DOWNLOADS + "/MultiDeck");
                 values.put(MediaStore.Downloads.IS_PENDING, 1);
                 Uri uri = getContentResolver().insert(
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);

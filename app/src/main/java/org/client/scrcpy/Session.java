@@ -334,7 +334,7 @@ public class Session {
     /** 必须在 start() 之前调用：缩略图经由 adb 生成，需要设备序列号和已推送的 jar。 */
     public void setThumbnailSource(String serial, int relayPort) {
         thumbnailSerial = serial;
-        thumbnailJar = "/data/local/tmp/onestep52-relay-" + relayPort + ".jar";
+        thumbnailJar = "/data/local/tmp/multideck-relay-" + relayPort + ".jar";
     }
 
     /** 返回请求 id，-1 表示无法请求。回调在后台线程触发。 */

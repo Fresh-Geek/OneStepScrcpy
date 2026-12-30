@@ -274,8 +274,8 @@ public class AdbHelper {
 
     /** 能否在 3 秒内执行一条最简单的命令。 */
     private static boolean responds(Context context, String serial) {
-        String out = adbCmd(context, true, 3_000, "-s", serial, "shell", "echo", "onestep-ok");
-        return out != null && out.contains("onestep-ok");
+        String out = adbCmd(context, true, 3_000, "-s", serial, "shell", "echo", "multideck-ok");
+        return out != null && out.contains("multideck-ok");
     }
 
     /**
