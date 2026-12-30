@@ -136,7 +136,7 @@ public class MultiActivity extends Activity {
     private static final int HISTORY_MAX = 50;
     // 拖动大窗口超过舞台宽度的这个比例，松手后就换边
     private static final float DRAG_SWAP_RATIO = 0.2f;
-    private static final int HANDLE_HEIGHT_DP = 20;
+    private static final int HANDLE_HEIGHT_DP = 24;
     // 上半部分三行（信息卡片 / 工具栏 / 常用应用）的最小高度，单位 dp。
     // 屏幕上剩下的高度会按比例再加给这三行。想让上半部分更高就调大，想让窗口更大就调小。
     private static final int TOP_CARD_MIN_DP = 56;
@@ -884,6 +884,7 @@ public class MultiActivity extends Activity {
     private static final int TOP_DESIGN_DP = 160;
     private static final int BAR_GAP_DP = 4;
     private static final int BAR_HEIGHT_DP = 56;
+    private static final int BUTTON_RADIUS_DP = 12;
     private static final float TOP_MIN_SCALE = 0.6f;
     /** 屏幕长宽比小于这个值算“矮屏”（小米 8 SE 是 2.08，K40S 是 2.22，S26U 是 2.17）。 */
     private static final float COMPACT_MAX_RATIO = 2.12f;
@@ -1213,14 +1214,14 @@ public class MultiActivity extends Activity {
         topAppsBtn.setContentDescription("收起或展开常用应用");
         topAppsBtn.setBackground(circleBg());
         LinearLayout.LayoutParams topBtnLp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        topBtnLp.leftMargin = dp(6);
+        topBtnLp.leftMargin = dp(12);
         titleRow.addView(topAppsBtn, topBtnLp);
         IconButton topSettingsBtn = iconButton(IconButton.SETTINGS, v -> showMainMenu());
         topSettingsBtn.setLabel("");
         topSettingsBtn.setContentDescription("设置");
         topSettingsBtn.setBackground(circleBg());
         LinearLayout.LayoutParams topBtnLp2 = new LinearLayout.LayoutParams(dp(36), dp(36));
-        topBtnLp2.leftMargin = dp(6);
+        topBtnLp2.leftMargin = dp(12);
         titleRow.addView(topSettingsBtn, topBtnLp2);
         infoFront.addView(titleRow);
         // 没有连接手机时显示一行提示；连接后改显示带图标的统计栏
@@ -1229,7 +1230,7 @@ public class MultiActivity extends Activity {
         statsRow = buildStatsRow();
         LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        statsLp.topMargin = dp(2);
+        statsLp.topMargin = dp(9); // 和右上角按键拉开距离
         infoFront.addView(statsRow, statsLp);
         card.addView(infoFront, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -1347,9 +1348,10 @@ public class MultiActivity extends Activity {
         maximizeButton = new TextView(this);
         maximizeButton.setGravity(Gravity.CENTER);
         maximizeButton.setTextColor(Color.WHITE);
-        GradientDrawable maxBg = outlinedBg(0xB318181B, COLOR_LINE);
+        GradientDrawable maxBg = roundedBg(0xB318181B);
         maxBg.setShape(GradientDrawable.OVAL);
-        maximizeButton.setBackground(maxBg);
+        maxBg.setCornerRadius(dp(8));
+        maximizeButton.setBackground(new android.graphics.drawable.InsetDrawable(maxBg, dp(6)));
         maximizeButton.setForeground(maximizeIcon());
         maximizeButton.setElevation(dp(13));
         maximizeButton.setVisibility(View.GONE);
@@ -2215,7 +2217,7 @@ public class MultiActivity extends Activity {
             double bCoef = -CELL_ASPECT * (handleH + 2 * padFA) + 2 * padFA + gapA
                     - CELL_ASPECT * 2 * padTA + 2 * padTA;
             // 名称栏单独占高度（主窗口 24dp，小窗口 20dp），画面区域仍保持 20:9
-            bCoef -= CELL_ASPECT * (dp(24) + dp(20));
+            bCoef -= CELL_ASPECT * dp(20);
             hcA = Math.min((int) Math.floor((rw - bCoef) / aCoef), rh - minTopA);
         }
         hcA = Math.max(dp(180), (hcA / 3) * 3);
@@ -2363,7 +2365,7 @@ public class MultiActivity extends Activity {
         }
         updateThumbBar(tx, colW, hc);
         // 最大化按钮放在主窗口右上角（拖动条和名称栏这两行，不挡画面）
-        updateMaximizeButton(focus, mx + mainCellW - dp(42), dp(4));
+        updateMaximizeButton(focus, mx + mainCellW - dp(34), -dp(4));
 
         // Android 10+ may interpret a horizontal swipe starting at the screen
         // edge as the system Back gesture before the remote device receives it.
@@ -2461,7 +2463,7 @@ public class MultiActivity extends Activity {
             public void draw(android.graphics.Canvas canvas) {
                 float cx = getBounds().exactCenterX();
                 float cy = getBounds().exactCenterY();
-                float half = getBounds().width() * 0.22f;
+                float half = getBounds().width() * 0.17f;
                 float head = half * 0.75f;
                 android.graphics.Path path = new android.graphics.Path();
                 path.moveTo(cx - half, cy + half);
@@ -2622,7 +2624,7 @@ public class MultiActivity extends Activity {
         int[] r = remoteSize(slot);
 
         // 设备名称单独占一行，不盖在手机画面上
-        int labelH = slot.active && !maximized ? dp(focused ? 24 : 20) : 0;
+        int labelH = slot.active && !maximized && !focused ? dp(20) : 0; // 主窗口名称与拖动条同一行
         availH = Math.max(1, availH - labelH);
 
         FrameLayout.LayoutParams lblp = new FrameLayout.LayoutParams(
@@ -2645,7 +2647,13 @@ public class MultiActivity extends Activity {
         FrameLayout.LayoutParams stlp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, labelH);
         stlp.gravity = Gravity.TOP | Gravity.START;
-        stlp.topMargin = handleH;
+        if (focused && !maximized) {
+            stlp.height = handleH;
+            stlp.rightMargin = cw / 2 + dp(16); // 中间留给拖动条
+        }
+        FrameLayout.LayoutParams recLp = (FrameLayout.LayoutParams) slot.recordMark.getLayoutParams();
+        recLp.topMargin = handleH + dp(4);
+        slot.recordMark.setLayoutParams(recLp);
         slot.statusView.setLayoutParams(stlp);
 
         // 主窗口按钮大一些；小窗口按宽度缩小，保证三个放得下
@@ -2653,7 +2661,7 @@ public class MultiActivity extends Activity {
         // 全屏时顶部和底部都有浮动控制栏，按钮改为竖排贴在右侧
         boolean side = maximized && focused;
         // 图标之间原有的空白约为按钮边长的 0.42；主窗口放大到 1.5 倍，小窗口 1.2 倍
-        int gap = Math.round(btn * 0.42f * (focused ? 0.5f : 0.2f));
+        int gap = Math.round(btn * 0.42f * (focused ? 0.5f * 1.5f : 0.2f * 1.2f));
         // 按钮大小不变：小窗口太窄时只收窄间隙
         if (!side) gap = Math.max(0, Math.min(gap, (cw - 2 * pad - 3 * btn) / 2));
         for (int i = 0; i < slot.monitorBar.getChildCount(); i++) {
@@ -2909,6 +2917,7 @@ public class MultiActivity extends Activity {
         recorder.endSegment();
         updateRecordUi();
         toast(recorder.savedCount() == 0 ? "没有录到画面"
+                : Recorder.folderName(this) != null ? "录像已保存到所选文件夹"
                 : Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? "录像已保存到相册 Movies/MultiDeck"
                 : "录像已保存到应用的 Movies 文件夹");
     }
@@ -3090,31 +3099,32 @@ public class MultiActivity extends Activity {
         tv.setMarqueeRepeatLimit(-1);
         tv.setSelected(true);
         tv.setGravity(Gravity.CENTER_VERTICAL);
-        tv.setPadding(dp(4), 0, dp(2), 0);
+        tv.setPadding(dp(4), 0, 0, 0);
         return tv;
     }
 
-    private void addStatCell(LinearLayout row, View icon, TextView text, float weight, boolean divider) {
-        if (divider) {
-            View line = new View(this);
-            line.setBackgroundColor(0xFFE4E4E7);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(1), dp(14));
-            lp.setMargins(dp(3), 0, dp(3), 0);
-            row.addView(line, lp);
-        }
+    /** 五项各占一格等宽；分隔短线在格子最左边，内容紧挨着短线左对齐。 */
+    private void addStatCell(LinearLayout row, View icon, TextView text, boolean divider) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.HORIZONTAL);
         cell.setGravity(Gravity.CENTER_VERTICAL);
+        if (divider) {
+            View line = new View(this);
+            line.setBackgroundColor(0xFFE4E4E7);
+            LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(dp(1), dp(14));
+            lineLp.rightMargin = dp(5);
+            cell.addView(line, lineLp);
+        }
         cell.addView(icon, new LinearLayout.LayoutParams(dp(16), dp(16)));
         cell.addView(text, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(cell, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight));
+        row.addView(cell, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
     }
 
     private LinearLayout buildStatsRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8), dp(4), dp(8), dp(4));
+        row.setPadding(dp(2), dp(4), 0, 0); // 左边和设备名前的圆点对齐
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0x99FFFFFF);
         bg.setCornerRadius(dp(14));
@@ -3125,11 +3135,11 @@ public class MultiActivity extends Activity {
         statRamTv = statText();
         statStorageTv = statText();
         statLocTv = statText();
-        addStatCell(row, statBatteryIcon, statBatteryTv, 0.8f, false);
-        addStatCell(row, new StatIcon(this, StatIcon.TEMP), statTempTv, 0.85f, true);
-        addStatCell(row, new StatIcon(this, StatIcon.CHIP), statRamTv, 1.15f, true);
-        addStatCell(row, new StatIcon(this, StatIcon.STORAGE), statStorageTv, 1.3f, true);
-        addStatCell(row, new StatIcon(this, StatIcon.PIN), statLocTv, 1.15f, true);
+        addStatCell(row, statBatteryIcon, statBatteryTv, false);
+        addStatCell(row, new StatIcon(this, StatIcon.TEMP), statTempTv, true);
+        addStatCell(row, new StatIcon(this, StatIcon.CHIP), statRamTv, true);
+        addStatCell(row, new StatIcon(this, StatIcon.STORAGE), statStorageTv, true);
+        addStatCell(row, new StatIcon(this, StatIcon.PIN), statLocTv, true);
         return row;
     }
 
@@ -3635,7 +3645,8 @@ public class MultiActivity extends Activity {
             }
             final Uri uri = saveToGallery(result, title);
             runOnUiThread(() -> toast(uri == null ? "截图保存失败"
-                    : (original ? "截图已保存到相册（原始分辨率）" : "截图已保存到相册")));
+                    : (Recorder.folderName(this) != null ? "截图已保存到所选文件夹"
+                    : original ? "截图已保存到相册（原始分辨率）" : "截图已保存到相册")));
         }, "screenshot").start();
     }
 
@@ -3679,6 +3690,14 @@ public class MultiActivity extends Activity {
         String name = "MultiDeck_" + safe + "_"
                 + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".png";
         try {
+            Uri custom = Recorder.createInFolder(this, name, "image/png");
+            if (custom != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(custom)) {
+                    if (out == null) return null;
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+                }
+                return custom;
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
@@ -4461,7 +4480,9 @@ public class MultiActivity extends Activity {
         edit.setHint(hint);
         edit.setPadding(dp(12), dp(10), dp(12), dp(10));
         edit.setMinHeight(dp(44));
-        edit.setBackground(outlinedBg(0xFFFFFFFF, 0xFFE4E4E7));
+        GradientDrawable editBg = outlinedBg(0xFFFFFFFF, 0xFFE4E4E7);
+        editBg.setCornerRadius(dp(BUTTON_RADIUS_DP));
+        edit.setBackground(editBg);
         return edit;
     }
 
@@ -4497,17 +4518,8 @@ public class MultiActivity extends Activity {
         tv.setPadding(dp(18), dp(9), dp(18), dp(9));
         tv.setMinWidth(dp(76));
         tv.setMinHeight(dp(40));
-        StateListDrawable bg = new StateListDrawable();
-        if (primary) {
-            tv.setTextColor(0xFFFFFFFF);
-            bg.addState(new int[]{android.R.attr.state_pressed}, roundedBg(0xFF3F3F46));
-            bg.addState(new int[]{}, roundedBg(COLOR_FOCUS));
-        } else {
-            tv.setTextColor(COLOR_INK);
-            bg.addState(new int[]{android.R.attr.state_pressed}, outlinedBg(0xFFF4F4F5, COLOR_LINE));
-            bg.addState(new int[]{}, outlinedBg(COLOR_BUTTON, COLOR_LINE));
-        }
-        tv.setBackground(bg);
+        tv.setTextColor(primary ? 0xFFFFFFFF : COLOR_INK);
+        tv.setBackground(buttonBg(primary));
         return tv;
     }
 
@@ -4677,12 +4689,9 @@ public class MultiActivity extends Activity {
         tsHead.setGravity(Gravity.CENTER_VERTICAL);
         tsHead.addView(tsHeading, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView keyBtn = new TextView(this);
-        keyBtn.setText("设置密钥");
-        keyBtn.setTextColor(COLOR_FOCUS);
-        keyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        keyBtn.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        keyBtn.setPadding(dp(10), dp(4), dp(4), dp(6));
+        TextView keyBtn = pill("设置密钥", false);
+        keyBtn.setMinHeight(dp(32));
+        keyBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         keyBtn.setOnClickListener(v -> showTailscaleKeyDialog(() -> {
             tsSection.setVisibility(View.VISIBLE);
             scanTailscale(edit, tsPanel);
@@ -4705,31 +4714,24 @@ public class MultiActivity extends Activity {
         details.addView(historySection, historySectionParams);
 
         // "扫描"同时扫局域网和 Tailscale
-        final TextView scan = toolButton("扫描", v -> {
+        final TextView scan = pill("扫描", false);
+        scan.setOnClickListener(v -> {
             lanSection.setVisibility(View.VISIBLE);
             tsSection.setVisibility(View.VISIBLE);
             scanLanDevices(edit, lanPanel);
             scanTailscale(edit, tsPanel);
         });
-        scan.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        scan.setTextColor(COLOR_INK);
-        scan.setPadding(dp(12), dp(8), dp(12), dp(8));
-        scan.setMinHeight(dp(44));
-        scan.setElevation(dp(2));
-        scan.setTranslationZ(dp(1));
         scan.setContentDescription("扫描局域网和 Tailscale 里可连接的 ADB 设备");
 
-        final TextView arrow = toolButton("▾", v -> {
+        final TextView arrow = pill("▾", false);
+        arrow.setOnClickListener(v -> {
             historySection.setVisibility(historySection.getVisibility() == View.VISIBLE
                     ? View.GONE : View.VISIBLE);
             if (historySection.getVisibility() == View.VISIBLE) {
                 showHistoryPanel(edit, historyPanel);
             }
         });
-        arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        arrow.setPadding(dp(10), dp(4), dp(10), dp(4));
-        arrow.setMinWidth(dp(42));
-        arrow.setMinHeight(dp(44));
+        arrow.setPadding(0, 0, 0, 0);
         arrow.setContentDescription("展开历史连接设备");
 
         LinearLayout row = new LinearLayout(this);
@@ -4759,10 +4761,12 @@ public class MultiActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.addView(caption);
         content.addView(row);
-        TextView usb = toolButton("USB 直连（数据线）", v -> edit.setText(UsbTransport.SERIAL));
-        usb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        usb.setTextColor(COLOR_INK);
-        usb.setMinHeight(dp(44));
+        TextView usb = pill("USB 直连（数据线）", false);
+        usb.setOnClickListener(v -> edit.setText(UsbTransport.SERIAL));
+        LinearLayout.LayoutParams usbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        usbLp.topMargin = dp(8);
+        usb.setLayoutParams(usbLp);
         content.addView(usb);
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -4775,12 +4779,13 @@ public class MultiActivity extends Activity {
         final String[] encoder = {deviceEncoder(edit.getText().toString().trim())};
         final LinearLayout advanced = deviceSettingsPanel(values, changed, encoder);
         advanced.setVisibility(View.GONE);
-        TextView advancedToggle = toolButton("高级设置 ▾", v -> advanced.setVisibility(
+        TextView advancedToggle = menuRow("高级设置 ▾");
+        advancedToggle.setOnClickListener(v -> advanced.setVisibility(
                 advanced.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-        advancedToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        advancedToggle.setMinHeight(dp(46));
-        details.addView(advancedToggle, 0, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        toggleLp.bottomMargin = dp(8);
+        details.addView(advancedToggle, 0, toggleLp);
         details.addView(advanced, 1);
 
         showCardDialog("添加手机", content, "连接", () -> {
@@ -4933,13 +4938,7 @@ public class MultiActivity extends Activity {
         LinearLayout section = new LinearLayout(this);
         section.setOrientation(LinearLayout.VERTICAL);
         section.setPadding(dp(10), dp(8), dp(10), dp(8));
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFFFFFFF, 0xFFF4F4F5});
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), 0xFFE4E4E7);
-        section.setBackground(bg);
-        section.setElevation(dp(2));
+        section.setBackground(outlinedBg(COLOR_CARD, COLOR_LINE));
 
         TextView heading = new TextView(this);
         heading.setText(title);
@@ -4971,15 +4970,13 @@ public class MultiActivity extends Activity {
     }
 
     private TextView inlineChoice(String text, View.OnClickListener listener) {
-        TextView item = toolButton(text, listener);
-        item.setGravity(Gravity.CENTER_VERTICAL);
+        TextView item = menuRow(text);
         item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        item.setPadding(dp(10), dp(9), dp(10), dp(9));
-        item.setMinHeight(dp(40));
-        item.setElevation(dp(1));
+        item.setOnClickListener(listener);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
+        lp.topMargin = dp(6);
+        item.setLayoutParams(lp);
         return item;
     }
 
@@ -5699,9 +5696,17 @@ public class MultiActivity extends Activity {
     private TextView panelButton(String label, View.OnClickListener listener) {
         TextView button = new TextView(this);
         button.setText(label);
-        button.setTextColor(COLOR_FOCUS);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        button.setPadding(dp(8), dp(6), dp(8), dp(6));
+        button.setTextColor(COLOR_INK);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(12), dp(6), dp(12), dp(6));
+        button.setMinHeight(dp(36));
+        button.setBackground(buttonBg(false));
+        LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonLp.setMargins(0, dp(4), dp(8), dp(4));
+        button.setLayoutParams(buttonLp);
         button.setOnClickListener(listener);
         return button;
     }
@@ -6110,6 +6115,20 @@ public class MultiActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(data.getData(),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    Recorder.setFolder(this, data.getData());
+                    toast("存储位置已设置");
+                } catch (SecurityException e) {
+                    toast("无法使用这个文件夹，请换一个");
+                }
+            }
+            return;
+        }
         if (requestCode != REQ_PICK_FILE || resultCode != RESULT_OK
                 || data == null || data.getData() == null) {
             return;
@@ -6222,7 +6241,8 @@ public class MultiActivity extends Activity {
             boolean saved = saveToDownloads(temp, name);
             temp.delete();
             runOnUiThread(() -> toast(saved
-                    ? "已保存到本机 Download/MultiDeck 文件夹"
+                    ? (Recorder.folderName(this) != null ? "已保存到所选文件夹"
+                    : "已保存到本机 Download/MultiDeck 文件夹")
                     : "保存到本机失败"));
         }, "file-pull").start();
     }
@@ -6257,6 +6277,17 @@ public class MultiActivity extends Activity {
     /** 保存到本机 Download/MultiDeck（Android 10+ 走 MediaStore，无需存储权限）。 */
     private boolean saveToDownloads(File local, String name) {
         try {
+            Uri custom = Recorder.createInFolder(this, name, "application/octet-stream");
+            if (custom != null) {
+                try (InputStream in = new java.io.FileInputStream(local);
+                     OutputStream out = getContentResolver().openOutputStream(custom)) {
+                    if (out == null) return false;
+                    byte[] buffer = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                }
+                return true;
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Downloads.DISPLAY_NAME, name);
@@ -6321,26 +6352,47 @@ public class MultiActivity extends Activity {
     /** 齿轮菜单：改名、重连、移除在窗口的名称栏长按菜单里，编辑应用在应用栏里，这里不再重复。 */
     private void showMainMenu() {
         final Slot f = phoneOf(slots[focusIndex]);
-        String appsItem = appsHidden ? "展开常用应用" : "收起常用应用";
-        String fsItem = maximized ? "退出全屏" : "全屏主窗口";
         if (f == null || !f.active) {
-            showMenuDialog("设置", new String[]{"设备管理与配对", appsItem,
+            showMenuDialog("设置", new String[]{"设备管理与配对", "存储路径设置",
                     "复制运行日志（反馈问题用）"}, which -> {
                 if (which == 0) showDeviceManager();
-                else if (which == 1) { appsHidden = !appsHidden; layoutStage(); }
+                else if (which == 1) showSaveFolderDialog();
                 else copyRuntimeLog();
             });
             return;
         }
         showMenuDialog("设置", new String[]{"设备管理与配对", "当前设备设置", "重新连接全部手机",
-                fsItem, appsItem, "复制运行日志（反馈问题用）"}, which -> {
+                "存储路径设置", "复制运行日志（反馈问题用）"}, which -> {
             if (which == 0) showDeviceManager();
             else if (which == 1) showDeviceSettings(f);
             else if (which == 2) {
                 for (Slot other : slots) reconnect(other);
-            } else if (which == 3) setMaximized(!maximized);
-            else if (which == 4) { appsHidden = !appsHidden; layoutStage(); }
+            } else if (which == 3) showSaveFolderDialog();
             else copyRuntimeLog();
+        });
+    }
+
+    private static final int REQ_PICK_FOLDER = 4102;
+
+    private void showSaveFolderDialog() {
+        String current = Recorder.folderName(this);
+        String title = current == null ? "存储位置：默认" : "存储位置：" + current;
+        showMenuDialog(title, new String[]{"选择文件夹", "恢复默认位置"}, which -> {
+            if (which == 1) {
+                Recorder.setFolder(this, null);
+                toast("已恢复默认：录像、截图、接收的文件分别存到 Movies、Pictures、Download");
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                startActivityForResult(intent, REQ_PICK_FOLDER);
+            } catch (Exception e) {
+                toast("打不开系统文件夹选择器");
+            }
         });
     }
 
@@ -6355,11 +6407,24 @@ public class MultiActivity extends Activity {
         return tv;
     }
 
+    /** 全应用统一的按钮底：主按钮黑底白字，次按钮浅灰底黑字，圆角一致，按下变色。 */
+    private StateListDrawable buttonBg(boolean primary) {
+        GradientDrawable pressed = primary ? roundedBg(0xFF3F3F46) : outlinedBg(0xFFE4E4E7, COLOR_LINE);
+        GradientDrawable normal = primary ? roundedBg(COLOR_FOCUS) : outlinedBg(COLOR_BUTTON, COLOR_LINE);
+        pressed.setCornerRadius(dp(BUTTON_RADIUS_DP));
+        normal.setCornerRadius(dp(BUTTON_RADIUS_DP));
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        bg.addState(new int[]{}, normal);
+        return bg;
+    }
+
     private TextView pill(String text, boolean primary) {
-        TextView tv = label(text, 12, primary ? 0xFFFFFFFF : COLOR_INK, primary);
+        TextView tv = label(text, 13, primary ? 0xFFFFFFFF : COLOR_INK, true);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(14), dp(7), dp(14), dp(7));
-        tv.setBackground(primary ? roundedBg(COLOR_FOCUS) : outlinedBg(0xE6FFFFFF, COLOR_LINE));
+        tv.setMinHeight(dp(40));
+        tv.setBackground(buttonBg(primary));
         pressable(tv);
         return tv;
     }
@@ -6367,26 +6432,29 @@ public class MultiActivity extends Activity {
     // ------------------------------------------------------------- 全屏悬浮控件
 
     private void buildFullscreenControls() {
-        fsInfo = pill("", false);
+        fsInfo = overlayButton();
+        fsInfo.setSingleLine(true);
+        fsInfo.setEllipsize(TextUtils.TruncateAt.END);
+        fsInfo.setMaxWidth(getResources().getDisplayMetrics().widthPixels - dp(150));
         fsInfo.setOnLongClickListener(v -> {
             showSlotMenu(slots[focusIndex]);
             return true;
         });
         fsInfo.setContentDescription("长按打开设备管理菜单");
-        fsSwitch = pill("", false);
+        fsSwitch = overlayButton();
         fsSwitch.setOnClickListener(v -> switchToNextPhone());
-        fsExit = iconButton(IconButton.RESTORE, v -> setMaximized(false));
+        fsExit = new IconButton(this, IconButton.RESTORE, Color.WHITE);
+        pressable(fsExit);
+        fsExit.setOnClickListener(v -> setMaximized(false));
         fsExit.setLabel("");
         fsExit.setContentDescription("退出全屏");
-        GradientDrawable circle = outlinedBg(0xE6FFFFFF, COLOR_LINE);
-        circle.setShape(GradientDrawable.OVAL);
-        fsExit.setBackground(circle);
+        fsExit.setBackground(overlayBg());
 
         fsDock = new LinearLayout(this);
         fsDock.setGravity(Gravity.CENTER_VERTICAL);
         fsDock.setPadding(dp(8), dp(4), dp(8), dp(4));
         GradientDrawable dockBg = outlinedBg(0xE6FFFFFF, COLOR_LINE);
-        dockBg.setCornerRadius(dp(28));
+        dockBg.setCornerRadius(dp(14));
         fsDock.setBackground(dockBg);
         fsKeys = new LinearLayout(this);
         addFloatingKey(IconButton.BACK, v -> sendKeyToFocus(KEY_BACK));
@@ -6398,7 +6466,9 @@ public class MultiActivity extends Activity {
         fsDock.addView(fsKeys);
         TextView fold = label("›", 22, COLOR_INK, false);
         fold.setGravity(Gravity.CENTER);
-        fold.setBackground(roundedBg(COLOR_BUTTON));
+        GradientDrawable foldBg = roundedBg(COLOR_BUTTON);
+        foldBg.setCornerRadius(dp(8));
+        fold.setBackground(foldBg);
         fold.setContentDescription("收起或展开按键");
         fold.setOnClickListener(v -> {
             boolean hide = fsKeys.getVisibility() == View.VISIBLE;
@@ -6434,11 +6504,27 @@ public class MultiActivity extends Activity {
             v.setElevation(dp(20));
             v.setVisibility(View.GONE);
         }
-        stage.addView(fsInfo, floatingLp(Gravity.TOP | Gravity.START, -2, -2));
-        stage.addView(fsSwitch, floatingLp(Gravity.TOP | Gravity.END, -2, -2));
-        stage.addView(fsExit, floatingLp(Gravity.TOP | Gravity.END, dp(40), dp(40)));
+        stage.addView(fsInfo, floatingLp(Gravity.TOP | Gravity.START, -2, dp(32)));
+        stage.addView(fsSwitch, floatingLp(Gravity.TOP | Gravity.END, -2, dp(32)));
+        stage.addView(fsExit, floatingLp(Gravity.TOP | Gravity.END, dp(32), dp(32)));
         stage.addView(fsDock, floatingLp(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, -2, -2));
         stage.addView(fsModes, floatingLp(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, -2, -2));
+    }
+
+    private GradientDrawable overlayBg() {
+        GradientDrawable g = roundedBg(0x59000000);
+        g.setCornerRadius(dp(10));
+        return g;
+    }
+
+    /** 全屏顶部的半透明按键，尽量少挡被控手机的状态栏。 */
+    private TextView overlayButton() {
+        TextView tv = label("", 12, Color.WHITE, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(10), 0, dp(10), 0);
+        tv.setBackground(overlayBg());
+        pressable(tv);
+        return tv;
     }
 
     private void addFloatingKey(int type, View.OnClickListener listener) {
@@ -6503,9 +6589,9 @@ public class MultiActivity extends Activity {
         // 避开挖孔和手势条
         int top = systemPadding[1] + dp(8);
         int bottom = systemPadding[3] + dp(16);
-        setMargins(fsInfo, dp(12), top + dp(4), 0, 0);
+        setMargins(fsInfo, dp(12), top, 0, 0);
         setMargins(fsExit, 0, top, dp(12), 0);
-        setMargins(fsSwitch, 0, top + dp(4), dp(60), 0);
+        setMargins(fsSwitch, 0, top, dp(52), 0);
         setMargins(fsDock, 0, 0, 0, bottom);
         spaceFloatingKeys();
         setMargins(fsModes, 0, 0, 0, bottom + dp(60));
@@ -6568,9 +6654,9 @@ public class MultiActivity extends Activity {
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = pill("←", false);
+        View back = backButton();
         back.setOnClickListener(v -> page.dismiss());
-        header.addView(back);
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
         TextView title = label("设备管理与无线配对", 18, COLOR_INK, true);
         title.setPadding(dp(12), 0, 0, 0);
         header.addView(title);
@@ -6595,6 +6681,36 @@ public class MultiActivity extends Activity {
         scroll.getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
             if (hasFocus) refresh[0].run();
         });
+    }
+
+    /** 返回按键：自己画粗箭头，不受手机字体影响。 */
+    private View backButton() {
+        final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(COLOR_INK);
+        paint.setStyle(android.graphics.Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(3));
+        paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        View v = new View(this) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float cx = getWidth() / 2f;
+                float cy = getHeight() / 2f;
+                float u = dp(9);
+                android.graphics.Path path = new android.graphics.Path();
+                path.moveTo(cx + u, cy);
+                path.lineTo(cx - u, cy);
+                path.moveTo(cx - u * 0.1f, cy - u * 0.9f);
+                path.lineTo(cx - u, cy);
+                path.lineTo(cx - u * 0.1f, cy + u * 0.9f);
+                canvas.drawPath(path, paint);
+            }
+        };
+        v.setBackground(buttonBg(false));
+        v.setClickable(true);
+        v.setContentDescription("返回");
+        pressable(v);
+        return v;
     }
 
     private LinearLayout.LayoutParams cardLp() {
@@ -6683,10 +6799,9 @@ public class MultiActivity extends Activity {
     }
 
     private void selectTab(TextView on, TextView off, View show, View hide) {
-        on.setBackground(roundedBg(COLOR_FOCUS));
-        off.setElevation(0);
+        on.setBackground(buttonBg(true));
         on.setTextColor(0xFFFFFFFF);
-        off.setBackground(outlinedBg(COLOR_CARD, COLOR_LINE));
+        off.setBackground(buttonBg(false));
         off.setTextColor(COLOR_INK);
         show.setVisibility(View.VISIBLE);
         hide.setVisibility(View.GONE);
@@ -6826,9 +6941,7 @@ public class MultiActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         for (int i = 0; i < SETTING_KEYS.length; i++) {
             final int key = i;
-            final TextView row = toolButton("", null);
-            row.setTextColor(COLOR_INK);
-            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            final TextView row = menuRow("");
             row.setText(settingText(key, values[key]));
             row.setOnClickListener(v -> {
                 int next = 0;
@@ -6839,8 +6952,10 @@ public class MultiActivity extends Activity {
                 changed[0] = true;
                 row.setText(settingText(key, values[key]));
             });
-            panel.addView(row, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = dp(8);
+            panel.addView(row, rowLp);
         }
         final EditText encoderEdit = styledEdit("指定编码器（留空为默认）");
         encoderEdit.setText(encoder[0]);
@@ -6876,7 +6991,11 @@ public class MultiActivity extends Activity {
         final int[] values = loadDeviceSettings(phone.addr);
         final boolean[] changed = {false};
         final String[] encoder = {deviceEncoder(phone.addr)};
-        showCardDialog("设备设置", deviceSettingsPanel(values, changed, encoder), "应用", () -> {
+        MaxHeightScrollView scroll = new MaxHeightScrollView(this,
+                (int) (getResources().getDisplayMetrics().heightPixels * 0.55f));
+        scroll.addView(deviceSettingsPanel(values, changed, encoder), new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        showCardDialog("当前设备设置", scroll, "应用", () -> {
             if (!changed[0]) return true;
             saveDeviceSettings(phone.addr, values);
             prefs.edit().putString("encoder_" + phone.addr, encoder[0]).apply();

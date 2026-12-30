@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.util.Log;
 
@@ -156,10 +157,54 @@ public class Recorder {
         muxer.writeSampleData(track, ByteBuffer.wrap(data), info);
     }
 
+    // ---- 用户自选的存储文件夹（录像、截图、接收的文件共用）
+
+    static void setFolder(Context context, Uri tree) {
+        context.getSharedPreferences("save_folder", Context.MODE_PRIVATE).edit()
+                .putString("tree", tree == null ? null : tree.toString()).apply();
+    }
+
+    /** 所选文件夹的名字；没有设置或已经不能访问时返回 null。 */
+    static String folderName(Context context) {
+        String tree = context.getSharedPreferences("save_folder", Context.MODE_PRIVATE)
+                .getString("tree", null);
+        if (tree == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null;
+        Uri uri = Uri.parse(tree);
+        Uri folder = DocumentsContract.buildDocumentUriUsingTree(
+                uri, DocumentsContract.getTreeDocumentId(uri));
+        try (android.database.Cursor c = context.getContentResolver().query(folder,
+                new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            return c != null && c.moveToFirst() ? c.getString(0) : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 在所选文件夹里新建文件；返回 null 时调用方改用默认位置。 */
+    static Uri createInFolder(Context context, String name, String mime) {
+        if (folderName(context) == null) return null;
+        Uri tree = Uri.parse(context.getSharedPreferences("save_folder", Context.MODE_PRIVATE)
+                .getString("tree", null));
+        try {
+            return DocumentsContract.createDocument(context.getContentResolver(),
+                    DocumentsContract.buildDocumentUriUsingTree(
+                            tree, DocumentsContract.getTreeDocumentId(tree)), mime, name);
+        } catch (Exception e) {
+            Log.w("Scrcpy", "create in chosen folder failed: " + e);
+            return null;
+        }
+    }
+
     private void startSegment() throws IOException {
         String title = "MultiDeck_" + name + "_"
                 + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".mp4";
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        Uri custom = createInFolder(context, title, "video/mp4");
+        if (custom != null) {
+            uri = custom;
+            descriptor = context.getContentResolver().openFileDescriptor(uri, "rw");
+            if (descriptor == null) throw new IOException("无法打开录像文件");
+            muxer = new MediaMuxer(descriptor.getFileDescriptor(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Video.Media.DISPLAY_NAME, title);
             values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
@@ -212,6 +257,16 @@ public class Recorder {
         } catch (IOException ignored) {
         }
         descriptor = null;
+        if (uri != null && DocumentsContract.isDocumentUri(context, uri)) {
+            if (!ok) {
+                try {
+                    DocumentsContract.deleteDocument(context.getContentResolver(), uri);
+                } catch (Exception e) {
+                    Log.w("Scrcpy", "delete failed: " + e);
+                }
+            }
+            uri = null;
+        }
         if (uri != null) {
             if (ok) {
                 ContentValues values = new ContentValues();
