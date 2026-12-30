@@ -34,7 +34,7 @@ public class KeepAliveService extends Service {
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
             Notification notification = builder
                     .setSmallIcon(R.mipmap.ic_multideck)
-                    .setContentTitle("OneStep 正在保持连接")
+                    .setContentTitle("MultiDeck 正在保持连接")
                     .setContentIntent(PendingIntent.getActivity(this, 0, back,
                             PendingIntent.FLAG_IMMUTABLE))
                     .setOngoing(true)
