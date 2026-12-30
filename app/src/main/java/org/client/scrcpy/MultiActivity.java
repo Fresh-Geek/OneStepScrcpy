@@ -862,7 +862,6 @@ public class MultiActivity extends Activity {
     private long monitorToggledAt = 0;
     private LinearLayout toolsRow;
     private boolean toolsOpen = false;
-    private TextView pageDots;
     private LinearLayout statsRow;
     private StatIcon statBatteryIcon;
     private TextView statBatteryTv;
@@ -1108,17 +1107,11 @@ public class MultiActivity extends Activity {
         topSub.setTypeface(Typeface.MONOSPACE);
         topSub.setSingleLine(true);
         topSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        // 标题右边的两个小圆点：当前在第几页（左右滑动可以翻页）
-        pageDots = new TextView(this);
-        pageDots.setTextSize(barTextUnit(), 9);
-        pageDots.setPadding(dp(8), 0, 0, 0);
-        updatePageDots(false);
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(topTitle, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        titleRow.addView(pageDots);
         // 信息卡右上角：常用应用收起/展开（九宫格）+ 设置（齿轮），浅灰圆底深色图标
         monitorBtn = iconButton(IconButton.MONITOR, v -> toggleMonitorMode());
         monitorBtn.setLabel("");
@@ -2730,7 +2723,6 @@ public class MultiActivity extends Activity {
     }
 
     private void showInfoPage(final boolean showDetails) {
-        updatePageDots(showDetails);
         if (topPanel == null || !slots[focusIndex].active || showDetails == infoFlipped) return;
         infoFlipped = showDetails;
         final View out = showDetails ? topFront : infoBack;
@@ -2883,16 +2875,6 @@ public class MultiActivity extends Activity {
         else if (loc.contains("暂无")) loc = "暂无";
         else if (loc.contains("°")) loc = "已定位";
         setTextIfChanged(statLocTv, loc);
-    }
-
-    private void updatePageDots(boolean details) {
-        if (pageDots == null) return;
-        android.text.SpannableString dots = new android.text.SpannableString("●  ●");
-        dots.setSpan(new android.text.style.ForegroundColorSpan(details ? 0xFFD4D4D8 : COLOR_FOCUS),
-                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        dots.setSpan(new android.text.style.ForegroundColorSpan(details ? COLOR_FOCUS : 0xFFD4D4D8),
-                3, 4, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        pageDots.setText(dots);
     }
 
     /** 标题前面的小圆点表示连接状态：绿色已连接，橙色连接中，红色断开或失败。 */
