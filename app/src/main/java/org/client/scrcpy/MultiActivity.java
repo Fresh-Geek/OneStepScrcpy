@@ -255,6 +255,7 @@ public class MultiActivity extends Activity {
         static final int APPS = 13;
         static final int CLIP = 14;
         static final int FILE = 15;
+        static final int MONITOR = 16;
 
         private int type;
         private final int color;
@@ -362,6 +363,17 @@ public class MultiActivity extends Activity {
                         rect.set(cx - s * 0.55f, cy - s * 0.95f, cx + s * 1.15f, cy + s * 0.95f);
                         canvas.drawArc(rect, -45, 90, false, paint);
                     }
+                    break;
+                case MONITOR:
+                    // 摄像机：机身加右侧镜头
+                    rect.set(cx - s * 1.1f, cy - s * 0.7f, cx + s * 0.35f, cy + s * 0.7f);
+                    canvas.drawRoundRect(rect, s * 0.25f, s * 0.25f, paint);
+                    path.reset();
+                    path.moveTo(cx + s * 0.35f, cy - s * 0.15f);
+                    path.lineTo(cx + s * 1.1f, cy - s * 0.6f);
+                    path.lineTo(cx + s * 1.1f, cy + s * 0.6f);
+                    path.lineTo(cx + s * 0.35f, cy + s * 0.15f);
+                    canvas.drawPath(path, paint);
                     break;
                 case ROTATE: {
                     // Material Icons rotate_right 官方路径（24x24 viewBox，Apache-2.0），
@@ -713,6 +725,10 @@ public class MultiActivity extends Activity {
         volatile int surfaceW;
         volatile int surfaceH;
         volatile Session session;
+        // 当前这次连接是摄像头画面（监控模式）、是否带声音；每次发起连接时序号加一
+        volatile boolean camera = false;
+        volatile boolean sessionAudio = false;
+        volatile int generation = 0;
         // 0=未连接 1=连接中 2=已断开/失败
         volatile int state = 0;
         volatile boolean focused = false;
@@ -840,6 +856,10 @@ public class MultiActivity extends Activity {
     private IconButton modeBtn;
     private IconButton toolsBtn;
     private IconButton topAppsBtn;
+    private IconButton monitorBtn;
+    // 监控模式：主窗口手机改传摄像头画面。不保存，重新打开 App 回到屏幕镜像
+    private volatile boolean monitorMode = false;
+    private long monitorToggledAt = 0;
     private LinearLayout toolsRow;
     private boolean toolsOpen = false;
     private TextView pageDots;
@@ -1100,12 +1120,24 @@ public class MultiActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         titleRow.addView(pageDots);
         // 信息卡右上角：常用应用收起/展开（九宫格）+ 设置（齿轮），浅灰圆底深色图标
+        monitorBtn = iconButton(IconButton.MONITOR, v -> toggleMonitorMode());
+        monitorBtn.setLabel("");
+        monitorBtn.setContentDescription("切换监控模式，长按设置摄像头和麦克风");
+        monitorBtn.setBackground(circleBg());
+        monitorBtn.setActive(monitorMode);
+        monitorBtn.setOnLongClickListener(v -> {
+            showMonitorMenu();
+            return true;
+        });
+        LinearLayout.LayoutParams monitorLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        monitorLp.leftMargin = dp(8);
+        titleRow.addView(monitorBtn, monitorLp);
         topAppsBtn = iconButton(IconButton.APPS, v -> toggleAppsHidden());
         topAppsBtn.setLabel("");
         topAppsBtn.setContentDescription("收起或展开常用应用");
         topAppsBtn.setBackground(circleBg());
         LinearLayout.LayoutParams topBtnLp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        topBtnLp.leftMargin = dp(8);
+        topBtnLp.leftMargin = dp(6);
         titleRow.addView(topAppsBtn, topBtnLp);
         IconButton topSettingsBtn = iconButton(IconButton.SETTINGS, v -> showMainMenu());
         topSettingsBtn.setLabel("");
@@ -1784,6 +1816,7 @@ public class MultiActivity extends Activity {
     private boolean forwardTouchToPhone(Slot slot, View v, MotionEvent event) {
         Session session = slot.session;
         if (session == null) return false;
+        if (slot.camera) return true; // 摄像头画面没有可触控的东西
         if (deviceSetting(slot.addr, 3) == 1) return true; // 仅观看
         session.fillScreen = maximized && cropFill && slot.focused;
         boolean controllerLandscape = getResources().getConfiguration().orientation
@@ -2629,6 +2662,42 @@ public class MultiActivity extends Activity {
         return "连接中…";
     }
 
+    private void toggleMonitorMode() {
+        // 切换要重启被控端进程，连点会互相打断
+        long now = SystemClock.elapsedRealtime();
+        if (now - monitorToggledAt < 2000) return;
+        monitorToggledAt = now;
+        monitorMode = !monitorMode;
+        monitorBtn.setActive(monitorMode);
+        toast(monitorMode ? "监控模式：正在打开摄像头（长按此键可切换前后摄像头、麦克风）"
+                : "已退出监控模式");
+        restartMainSlots();
+    }
+
+    private void showMonitorMenu() {
+        final boolean front = prefs.getBoolean("monitor_front", false);
+        final boolean mic = prefs.getBoolean("monitor_mic", false);
+        showMenuDialog("监控设置", new String[]{
+                front ? "改用后置摄像头" : "改用前置摄像头",
+                mic ? "关闭麦克风声音" : "打开麦克风声音"}, which -> {
+            if (which == 0) prefs.edit().putBoolean("monitor_front", !front).apply();
+            else prefs.edit().putBoolean("monitor_mic", !mic).apply();
+            if (monitorMode) restartMainSlots();
+        });
+    }
+
+    /** 重新连接所有主窗口手机；应用小窗保持原样（同一台手机的摄像头不能开两次）。 */
+    private void restartMainSlots() {
+        for (Slot slot : slots) {
+            if (slot.active && !slot.isApp) reconnect(slot);
+        }
+    }
+
+    /** 监控画面和屏幕画面的旋转角度分开记。 */
+    private String rotationKey(Slot slot) {
+        return (slot.camera ? "camrot_" : "rot_") + slot.serial;
+    }
+
     /** 把主窗口手机的画面顺时针旋转 90°（0→90→180→270→0），每台手机各自记住。窗口大小不变。 */
     private void rotateMainContent() {
         Slot f = slots[focusIndex];
@@ -2638,7 +2707,7 @@ public class MultiActivity extends Activity {
         }
         f.rotation = (f.rotation + 90) % 360;
         if (!f.isApp && f.serial != null) {
-            prefs.edit().putInt("rot_" + f.serial, f.rotation).apply();
+            prefs.edit().putInt(rotationKey(f), f.rotation).apply();
         }
         layoutStage();
         refreshTopBar();
@@ -3215,6 +3284,10 @@ public class MultiActivity extends Activity {
             toast("主窗口还没有连上手机");
             return;
         }
+        if (slots[focusIndex].camera) {
+            toast("监控模式下不能控制手机");
+            return;
+        }
         s.sendKeyevent(keycode);
     }
 
@@ -3238,7 +3311,7 @@ public class MultiActivity extends Activity {
             Bitmap full = null;
             try {
                 // 应用窗口的画面来自虚拟屏幕，系统截屏截的是手机主屏幕，所以只能截取窗口里的画面
-                if (!f.isApp) full = captureRemoteScreenshot(serial);
+                if (!f.isApp && !f.camera) full = captureRemoteScreenshot(serial); // 监控模式截摄像头画面
             } catch (Throwable t) {
                 Log.w(TAG, "remote screencap failed: " + t);
             }
@@ -6522,13 +6595,14 @@ public class MultiActivity extends Activity {
 
     private void startConnection(final Slot slot) {
         slot.connectStart = SystemClock.elapsedRealtime();
+        final int generation = ++slot.generation;
         new Thread(() -> {
             ensureJar();
-            connectSlot(slot);
+            connectSlot(slot, generation);
         }, "connect-" + slot.index).start();
     }
 
-    private void connectSlot(final Slot slot) {
+    private void connectSlot(final Slot slot, final int generation) {
         try {
             String[] info = Util.getServerHostAndPort(slot.addr);
             String host = info[0];
@@ -6551,33 +6625,55 @@ public class MultiActivity extends Activity {
                 options.setMaxSize(2400);                // K40S 上即原生 1080x2400
                 options.setBitRate(deviceSetting(slot.addr, 1) * 2);        // 分辨率变大，码率一起提高
             }
+            final boolean wantCamera = monitorMode && !slot.isApp;
+            if (wantCamera) {
+                options.useCamera(prefs.getBoolean("monitor_front", false) ? "front" : "back",
+                        prefs.getBoolean("monitor_mic", false));
+            }
 
             SendCommands send = new SendCommands();
             SendCommands.CmdStatus status = send.SendAdbCommands(
                     App.mContext, host, port, slot.localPort, options);
             Log.i(TAG, "[slot" + slot.index + "] SendAdbCommands -> " + status);
+            // 期间又发起了新的连接（比如切换了监控模式），这次的结果作废
+            if (generation != slot.generation) return;
 
             if (status != SendCommands.CmdStatus.SUCCESS) {
                 slot.state = 2;
                 if (slot.isApp) runOnUiThread(() -> fallbackAppWindow(slot));
                 return;
             }
-            runOnUiThread(() -> beginSession(slot));
+            final boolean camera = options.getCameraFacing() != null;
+            final boolean audio = options.isEnableAudioForward();
+            runOnUiThread(() -> {
+                if (generation != slot.generation) return;
+                slot.camera = camera;
+                slot.sessionAudio = audio;
+                if (!slot.isApp && slot.serial != null) {
+                    slot.rotation = prefs.getInt(rotationKey(slot), 0);
+                }
+                if (wantCamera && !camera) {
+                    toast(slotTitle(slot) + "：低于 Android 12，不支持监控，保持屏幕画面");
+                }
+                layoutStage();
+                refreshTopBar();
+                beginSession(slot, generation);
+            });
         } catch (Exception e) {
             Log.e(TAG, "[slot" + slot.index + "] connect failed: " + e);
             slot.state = 2;
         }
     }
 
-    private void beginSession(final Slot slot) {
-        if (isFinishing() || !slot.active) {
+    private void beginSession(final Slot slot, final int generation) {
+        if (isFinishing() || !slot.active || generation != slot.generation) {
             return;
         }
         Surface surface = slot.surface;
         if (surface == null || !surface.isValid()) {
             if (slot.retries++ < 20) {
                 // Surface 还没创建好，稍等再试
-                stage.postDelayed(() -> beginSession(slot), 300);
+                stage.postDelayed(() -> beginSession(slot, generation), 300);
             } else {
                 Log.e(TAG, "[slot" + slot.index + "] surface not ready");
                 slot.state = 2;
@@ -6617,7 +6713,7 @@ public class MultiActivity extends Activity {
         String target = videoTarget(slot);
         Log.i(TAG, "[slot" + slot.index + "] video socket -> " + target);
         session.start(surface, target, slot.surfaceH, slot.surfaceW, 50,
-                deviceAudio(slot), deviceCodec(slot.addr));
+                slot.sessionAudio, deviceCodec(slot.addr));
     }
 
     /**

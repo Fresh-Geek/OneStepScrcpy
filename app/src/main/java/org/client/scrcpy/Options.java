@@ -23,6 +23,28 @@ public class Options {
     // 虚拟屏幕模式下要启动的应用包名
     private String startApp = "";
 
+    // 监控模式：非 null 时镜像摄像头而不是屏幕，取值 "back" / "front"
+    private String cameraFacing = null;
+    // 被控手机不支持摄像头模式、退回屏幕镜像时，声音开关用这个值
+    private boolean fallbackAudio = false;
+
+    public String getCameraFacing() {
+        return cameraFacing;
+    }
+
+    /** 开启摄像头模式；mic 表示是否传麦克风声音。 */
+    public void useCamera(String facing, boolean mic) {
+        fallbackAudio = enableAudioForward;
+        cameraFacing = facing;
+        enableAudioForward = mic;
+    }
+
+    /** 退回屏幕镜像。 */
+    public void cancelCamera() {
+        cameraFacing = null;
+        enableAudioForward = fallbackAudio;
+    }
+
     public int getDevicePort() {
         return devicePort;
     }

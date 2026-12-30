@@ -120,6 +120,7 @@ public class SendCommands {
         if (online) {
             AdbHelper.ensureAlive(App.mContext, serial);
         }
+        checkCameraSupport(serial, options);
         int relayPort = relayPort(options.getDevicePort());
 
         // 结束这个端口上残留的转发器（它退出后对应的 server 也会退出）。
@@ -162,6 +163,7 @@ public class SendCommands {
             throws IOException, InterruptedException {
         UsbTransport.connect(context, true);
         String serial = UsbTransport.SERIAL;
+        checkCameraSupport(serial, options);
         int relayPort = relayPort(options.getDevicePort());
         String serverJar = "/data/local/tmp/onestep52-server-" + relayPort + ".jar";
         // 缩略图小程序在这个 jar 里，路径与网络连接时相同
@@ -182,7 +184,21 @@ public class SendCommands {
         return CmdStatus.SUCCESS;
     }
 
+    /** 官方 server 从 Android 12 起才能采集摄像头；更旧的手机继续镜像屏幕。 */
+    private static void checkCameraSupport(String serial, Options options) {
+        if (options.getCameraFacing() == null) return;
+        String out = AdbHelper.adbCmd(App.mContext, "-s", serial, "shell",
+                "getprop", "ro.build.version.sdk");
+        try {
+            if (Integer.parseInt(out.trim()) < 31) options.cancelCamera();
+        } catch (RuntimeException e) {
+            Log.w("Scrcpy", "unknown sdk version: " + out);
+        }
+    }
+
     private static List<String> serverArgs(String scid, Options options) {
+        boolean camera = options.getCameraFacing() != null;
+        // 监控画面固定 720p、15fps，码率封顶 4Mbps，长时间开着少发热
         List<String> args = new ArrayList<>();
         Collections.addAll(args,
                 "scid=" + scid,
@@ -193,9 +209,15 @@ public class SendCommands {
                 "clipboard_autosync=false",
                 "cleanup=false",
                 "video_codec=" + options.getVideoCodec(),
-                "video_bit_rate=" + options.getBitRate(),
-                "max_size=" + options.getMaxSize(),
-                "max_fps=" + options.getFrameRate());
+                "video_bit_rate=" + (camera ? Math.min(options.getBitRate(), 4_000_000) : options.getBitRate()),
+                "max_size=" + (camera ? 1280 : options.getMaxSize()),
+                "max_fps=" + (camera ? 15 : options.getFrameRate()));
+        if (camera) {
+            args.add("video_source=camera");
+            args.add("camera_facing=" + options.getCameraFacing());
+            args.add("camera_ar=16:9");
+            if (options.isEnableAudioForward()) args.add("audio_source=mic");
+        }
         if (options.isVirtualDisplay()) {
             // 不带参数表示沿用手机主屏幕的分辨率和 DPI；不显示系统导航栏
             args.add("new_display=");
