@@ -208,6 +208,7 @@ public class SendCommands {
                 "audio_codec=aac",
                 "clipboard_autosync=false",
                 "cleanup=false",
+                "power_on=false", // 连接时不按电源键：锁屏/亮屏保持原样，双击画面才唤醒
                 "video_codec=" + options.getVideoCodec(),
                 "video_bit_rate=" + (camera ? Math.min(options.getBitRate(), 4_000_000) : options.getBitRate()),
                 "max_size=" + (camera ? 1280 : options.getMaxSize()),
